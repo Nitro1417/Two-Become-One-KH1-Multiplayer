@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.log
+build/
+dll/out/
+tools/re/*.txt
+tools/re/*.bin
+tools/re/*.pickle

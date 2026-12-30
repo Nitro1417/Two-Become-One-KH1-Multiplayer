@@ -1,0 +1,43 @@
+cmake_minimum_required(VERSION 3.20)
+project(kh1coop C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Static CRT so the DLL needs no VC++ redistributable on the friend's PC.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# MinHook (BSD-2-Clause, github.com/TsudaKageyu/minhook): inline function hooks.
+include(FetchContent)
+FetchContent_Declare(minhook
+    GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
+    GIT_TAG v1.3.4)
+FetchContent_GetProperties(minhook)
+if(NOT minhook_POPULATED)
+    FetchContent_Populate(minhook)
+endif()
+add_library(minhook_lib STATIC
+    ${minhook_SOURCE_DIR}/src/buffer.c
+    ${minhook_SOURCE_DIR}/src/hook.c
+    ${minhook_SOURCE_DIR}/src/trampoline.c
+    ${minhook_SOURCE_DIR}/src/hde/hde64.c)
+target_include_directories(minhook_lib PUBLIC ${minhook_SOURCE_DIR}/include)
+
+# src/dll holds what came from the KH2 mod (join-code check, Steam connection): copies of our own, changed here only.
+add_library(kh1coop SHARED src/kh1/kh1_main.cpp src/kh1/kh1_link.cpp src/kh1/kh1_partner.cpp
+    src/kh1/kh1_roam.cpp src/kh1/kh1_background.cpp src/dll/steam_link.cpp)
+target_link_libraries(kh1coop PRIVATE ws2_32 bcrypt minhook_lib)
+target_compile_definitions(kh1coop PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
+    KH2COOP_STEAM_STATUS="KH1 Co-op: hosting" KH2COOP_STEAM_CONNECT="+kh1coop")
+target_compile_options(kh1coop PRIVATE /W4 /permissive- /Zi)
+target_link_options(kh1coop PRIVATE /DEBUG /OPT:REF /OPT:ICF /PDBALTPATH:kh1coop.pdb)
+# No game needed, exit 0 = PASS: the join code and session key; what the two games tell each other.
+add_executable(link_key_test tests/link_key_test.cpp)
+target_compile_options(link_key_test PRIVATE /W4 /permissive-)
+target_compile_definitions(link_key_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(link_key_test PRIVATE bcrypt)
+add_executable(kh1_proto_test tests/kh1_proto_test.cpp)
+target_compile_options(kh1_proto_test PRIVATE /W4 /permissive-)
+# kh1coop.dll against KH1's real code, without starting the game (needs the player's own exe and extracted files).
+add_executable(kh1_harness tests/kh1_harness.cpp)
+target_compile_options(kh1_harness PRIVATE /W4 /permissive-)
+target_compile_definitions(kh1_harness PRIVATE NOMINMAX)

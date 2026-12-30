@@ -1,0 +1,244 @@
+// Free roam, as in the KH2 mod: each player goes where they like and no door takes the other one along. Here:
+//   - F6 goes to the room the other player is in;
+//   - when both load the same room at the same time, both leave the black screen together (LoadWait in kh1_proto.hpp);
+//   - messages: joined, left, at a story event.
+// How the game changes rooms, and what is still unproven in the running game: docs/KH1.md.
+#include <windows.h>
+
+#include <cstdio>
+#include <cstring>
+
+#include "kh1.hpp"
+
+namespace kh1coop {
+namespace {
+
+using namespace game;
+
+constexpr std::uint32_t kRefusalMs = 3000;  // an F6 refused in a scene or a load isn't news in the next room
+constexpr std::uint32_t kEventMs = 2000;   // a script holding the controls this long is a scene, not a door or a chest
+constexpr std::uint32_t kOfferMs = 60000;  // as in the KH2 mod
+constexpr int kLine = 32;
+constexpr std::int32_t kLongerFrames = 150;  // our messages stay for 4 s in all, a level-up 1.5
+
+using EnterFn = void(__fastcall*)(int);
+using LoadEndFn = std::uint64_t(__fastcall*)();
+using ShowBoxFn = void(__fastcall*)(std::uintptr_t, const std::uint8_t*, const std::uint8_t*);
+
+LoadEndFn g_loadEnd = nullptr;
+LoadWait g_wait;
+bool g_solo = false;
+
+struct Place {
+    std::uint8_t world = 0, room = 0, entrance = kNoEntrance;
+    bool known = false;
+};
+Place g_before, g_here;  // SOLO_TEST: F6 goes back to the room before this one
+
+std::uint32_t Now(std::uintptr_t at) { return Read<std::uint32_t>(Exe() + at); }
+
+int RoomOf(std::uint32_t entrance) {
+    const auto table = Read<std::uintptr_t>(Exe() + kEntrances);
+    return table && entrance < Now(kEntranceCount) ? Read<std::int32_t>(table + entrance * kEntranceSize) : -1;
+}
+
+// An entrance of `room` in the world we're in: `first` if it is one.
+std::uint8_t EntranceOf(int room, std::uint32_t first) {
+    if (first < kNoEntrance && RoomOf(first) == room) return static_cast<std::uint8_t>(first);
+    for (std::uint32_t e = 0; e < kNoEntrance && e < Now(kEntranceCount); ++e)
+        if (RoomOf(e) == room) return static_cast<std::uint8_t>(e);
+    return kNoEntrance;
+}
+
+// The last step of every room load, called once a frame until it says it is done. It has a "not yet" of its own, for a
+// fade still running: ours is the same answer, so the game waits as it does by itself, behind the black screen.
+std::uint64_t __fastcall HookLoadEnd() {
+    if (!Now(kFading)) {
+        const std::uint8_t world = static_cast<std::uint8_t>(Now(kWorld)), room = static_cast<std::uint8_t>(Now(kRoom));
+        if (g_wait.Holds(LinkNewest(), LinkPeerAgeMs(), world, room, GetTickCount())) return 0;
+    }
+    const std::uint64_t done = g_loadEnd();
+    if (done && g_wait.Waiting()) {
+        Log("load: world %u room %u opens (%s; held %u ms)", Now(kWorld), Now(kRoom), g_wait.Why(), g_wait.HeldMs());
+        g_wait.Done();
+    }
+    return done;
+}
+
+// Null = we can go somewhere else now.
+const char* CantGo(const Pose& mine) {
+    if (Now(kLoading) || Now(kCountdown) || Now(kScriptState) & kScriptsStop) return "a room change is on its way";
+    if (Now(kAppMode) != kModeRoom || !mine.field) return "not in the field";
+    if (Now(kMenuOpen)) return "the menu is open";
+    if (!mine.hp) return "KO";
+    return nullptr;
+}
+
+const char* GoTo(const Place& to) {
+    if (!to.known) return "they aren't in a room";
+    if (to.world >= kWorlds || to.room >= Read<std::uint8_t>(Exe() + kRoomsOf + to.world)) return "no such room";
+    if (to.world == Now(kWorld) && to.world == Now(kLoadedWorld)) {
+        const std::uint8_t e = EntranceOf(to.room, to.entrance);
+        if (e == kNoEntrance) return "that room has no entrance";
+        // As a door's script does it (exe+0x1A8180).
+        Call<EnterFn>(kEnter)(e);
+        Write<std::uint32_t>(Exe() + kScriptState, Now(kScriptState) | kScriptsStop);
+        return nullptr;
+    }
+    if (to.entrance == kNoEntrance) return "that room has no entrance";
+    Write<std::uint32_t>(Exe() + kNextMode, kModeLand);
+    Write<std::uint32_t>(Exe() + kNextWorld, to.world);
+    Write<std::uint32_t>(Exe() + kNextEntrance, to.entrance);
+    Write<std::uint32_t>(Exe() + kCountdown, 2);
+    return nullptr;
+}
+
+bool F6Pressed() {
+    static bool was = false;
+    DWORD pid = 0;
+    const bool down = (GetAsyncKeyState(VK_F6) & 0x8000) != 0;
+    const bool now = down && GetWindowThreadProcessId(GetForegroundWindow(), &pid) && pid == GetCurrentProcessId();
+    const bool pressed = now && !was;
+    was = now;
+    return pressed;
+}
+
+struct Message {
+    char title[kLine], line[2][kLine];
+    std::uint32_t until;  // GetTickCount: no use after that; 0 = whenever they can see it
+};
+Message g_queue[4];
+int g_queued = 0;
+
+std::uintptr_t g_ourBox = 0;  // the one that has our message, its "LEVEL UP!" see-through
+std::uint32_t g_alpha = 0, g_moves = 0;
+
+void HideLevelUp(std::uintptr_t box) {
+    g_ourBox = box;
+    g_alpha = Read<std::uint32_t>(box + kBoxLevelUp + kPictureAlpha);
+    g_moves = Read<std::uint32_t>(box + kBoxLevelUp + kPictureMoves);
+    Write<std::uint32_t>(box + kBoxLevelUp + kPictureAlpha, 0);
+    Write<std::uint32_t>(box + kBoxLevelUp + kPictureMoves, 0);
+}
+
+// Closed, or thrown away with the room: the next real level-up has its picture again.
+void BringLevelUpBack() {
+    if (!g_ourBox || Read<std::uint32_t>(g_ourBox)) return;
+    Write(g_ourBox + kBoxLevelUp + kPictureAlpha, g_alpha);
+    Write(g_ourBox + kBoxLevelUp + kPictureMoves, g_moves);
+    g_ourBox = 0;
+}
+
+void ShowNext(const Pose& mine, std::uint32_t nowMs) {
+    BringLevelUpBack();
+    while (g_queued && g_queue[0].until && static_cast<std::int32_t>(nowMs - g_queue[0].until) >= 0) {
+        std::memmove(g_queue, g_queue + 1, sizeof(g_queue) - sizeof(g_queue[0]));
+        --g_queued;
+    }
+    if (!g_queued || !mine.field || Now(kMenuOpen) || Now(kLoading)) return;
+    // Not first in the party: the game would write the box outside its table.
+    const auto characters = Read<std::uintptr_t>(Exe() + kCharacters);
+    const auto sora = Read<std::uintptr_t>(Exe() + kSoraActor);
+    if (!characters || Read<std::uint8_t>(characters + kParty) || !Read<std::uint32_t>(sora + kCharacter)) return;
+    const std::uintptr_t boxes = Exe() + kBoxes;
+    for (int i = 0; i < kBoxCount; ++i)
+        if (Read<std::uint32_t>(boxes + i * kBoxSize)) return;  // one is up: the game's, or ours
+    static std::uint8_t title[kLine], line[2][kLine];           // the box reads them for as long as it is there
+    const Message m = g_queue[0];
+    std::memmove(g_queue, g_queue + 1, sizeof(g_queue) - sizeof(g_queue[0]));
+    --g_queued;
+    GameText(m.title, title, kLine);
+    for (int i = 0; i < 2; ++i) GameText(m.line[i], line[i], kLine);
+    Call<ShowBoxFn>(kShowBox)(sora, line[0], line[1][0] ? line[1] : nullptr);
+    for (int i = 0; i < kBoxCount; ++i) {
+        const std::uintptr_t box = boxes + i * kBoxSize;
+        if (Read<const std::uint8_t*>(box + kBoxLine1) != line[0] || !Read<std::uint32_t>(box)) continue;
+        Write<const std::uint8_t*>(box + kBoxTitle, title);  // instead of "Sora"
+        Write<std::int32_t>(box + kBoxAge, -kLongerFrames);
+        HideLevelUp(box);
+        return Log("message: %s %s %s", m.title, m.line[0], m.line[1]);
+    }
+    Log("message: the game took no box for: %s %s %s", m.title, m.line[0], m.line[1]);
+}
+
+const char* NameOf(const Pose& p) {
+    static constexpr const char* kNames[] = {"Sora", "Riku", "Kairi"};
+    return p.name[0] ? p.name : kNames[p.character];
+}
+
+}  // namespace
+
+void Notice(const char* title, const char* line1, const char* line2, std::uint32_t until) {
+    if (g_queued == 4) return;
+    Message& m = g_queue[g_queued++];
+    std::snprintf(m.title, kLine, "%s", title);
+    std::snprintf(m.line[0], kLine, "%s", line1);
+    std::snprintf(m.line[1], kLine, "%s", line2 ? line2 : "");
+    m.until = until;
+}
+
+void RoamInit(bool solo) {
+    g_solo = solo;
+    if (!Hook(kLoadEnd, reinterpret_cast<void*>(&HookLoadEnd), reinterpret_cast<void**>(&g_loadEnd)))
+        Log("load: OFF: the games don't wait for each other");
+    Log("roam: F6 goes to %s", solo ? "the room you were in before (SOLO_TEST)" : "the other player's room");
+}
+
+void RoamPlace(Pose* p, std::uint32_t nowMs) {
+    static std::uint32_t since = 0;
+    static bool event = false;
+    p->entrance = kNoEntrance;
+    if (Now(kAppMode) != kModeRoom || Now(kInGummi)) return void(event = false);
+    if (Now(kLoading)) {
+        event = false;
+        p->flags = static_cast<std::uint8_t>(kLoadingNow | (g_wait.Waiting() ? kLoadDone : 0));
+        return;
+    }
+    if (Now(kWorld) != Now(kLoadedWorld)) return;  // about to load another world
+    p->flags = kInRoom;
+    p->entrance = EntranceOf(p->room, Now(kEntrance));
+    const bool now = Now(kInCutscene) & kEventBit && p->hp;
+    if (now && !event) since = nowMs;
+    event = now;
+    if (event && nowMs - since >= kEventMs) p->flags |= kAtEvent;
+}
+
+void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
+    static bool joined = false, atEvent = false, offer = false;
+    static char name[21] = {};
+    static std::uint32_t offerAt = 0;
+    if (peer) {
+        std::memcpy(name, NameOf(*peer), std::strlen(NameOf(*peer)) + 1);
+        if (!joined && peer->field) joined = true, Notice(name, "joined the game");
+        const bool event = peer->flags & kAtEvent;
+        if (event && !atEvent) offer = true, offerAt = nowMs;
+        atEvent = event;
+        // Held back until we can see it, and only while it is still of use.
+        if (offer && mine.field) {
+            offer = false;
+            if (nowMs - offerAt < kOfferMs && event && (peer->world != mine.world || peer->room != mine.room))
+                Notice(name, "is at a story event", "press F6 to join");
+        }
+    } else {
+        if (joined) Notice(name, "left the game");
+        joined = atEvent = offer = false;
+    }
+
+    Place to;
+    if (peer) to = {peer->world, peer->room, peer->entrance, (peer->flags & kInRoom) != 0};
+    if (g_solo && mine.flags & kInRoom) {
+        if (g_here.known && (g_here.world != mine.world || g_here.room != mine.room)) g_before = g_here;
+        g_here = {mine.world, mine.room, mine.entrance, true};
+        to = g_before;
+    }
+    if (F6Pressed() && (peer || g_solo)) {
+        const char* why = CantGo(mine);
+        if (!why && to.known && to.world == mine.world && to.room == mine.room) why = "already there";
+        else if (!why && !(why = GoTo(to))) return Log("roam: F6: going to world %u room %u", to.world, to.room);
+        Log("roam: F6: not now: %s", why);
+        if (std::strcmp(why, "already there") != 0) Notice("Co op", "You can not travel", "right now", nowMs + kRefusalMs);
+    }
+    ShowNext(mine, nowMs);
+}
+
+}  // namespace kh1coop

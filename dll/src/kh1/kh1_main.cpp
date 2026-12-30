@@ -1,0 +1,264 @@
+// KH1 co-op DLL. Panacea (OpenKH) loads it from mod\kh1\dll, calls OnInit(modFolder) once and OnFrame() before each
+// game frame, on the game's own thread. Settings: kh1coop.ini next to the exe, written by the launcher:
+//   [kh1coop]
+//   PEER=steam / steam:<SteamID64> / local    how the games connect (local: UDP)
+//   ROLE=host / friend                        the host is Sora
+//   CHARACTER=riku / kairi                    who the friend plays
+//   JOIN_CODE=, LOCAL_IP=<ip:port>, LISTEN=   for PEER=local, as in the KH2 mod
+//   NAME=                                     shown in the other player's log and launcher
+//   SOLO_TEST=1                               no friend: a copy (CHARACTER) does what you did a second and a half ago
+#include <windows.h>
+
+#include <MinHook.h>
+#include <share.h>
+
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+
+#include "../dll/common.hpp"
+#include "../dll/avatar_link.hpp"
+#include "../dll/scene_sync.hpp"
+#include "kh1.hpp"
+
+namespace kh1coop {
+namespace {
+
+HMODULE g_self = nullptr;
+std::FILE* g_log = nullptr;
+std::uintptr_t g_exe = 0;
+wchar_t g_ini[MAX_PATH] = {};
+Character g_character = Character::kSora;
+char g_name[21] = {};
+bool g_partner = false;
+int g_solo = 0;
+unsigned long long g_frame = 0;
+
+bool PathNextTo(HMODULE m, const wchar_t* file, wchar_t* out) {
+    const DWORD len = GetModuleFileNameW(m, out, MAX_PATH);
+    wchar_t* slash = len && len < MAX_PATH ? wcsrchr(out, L'\\') : nullptr;
+    return slash && wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - out), file) == 0;
+}
+
+bool SameCode(const game::Function& f) {
+    const bool same = std::memcmp(reinterpret_cast<const void*>(g_exe + f.at), f.first, sizeof(f.first)) == 0;
+    if (!same) Log("this isn't the KH1 version the mod knows: '%s' at exe+0x%llX differs", f.name,
+                   static_cast<unsigned long long>(f.at));
+    return same;
+}
+
+bool KnownGame() {
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(g_exe);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(g_exe + dos->e_lfanew);
+    if (nt->OptionalHeader.SizeOfImage != game::kImageSize) {
+        Log("this isn't the KH1 version the mod knows (Steam 1.0.0.2): image size 0x%lX", nt->OptionalHeader.SizeOfImage);
+        return false;
+    }
+    for (const game::Function* f : {&game::kSpawn, &game::kRemove, &game::kPlayMotion, &game::kSetMotion, &game::kNextMotion, &game::kVariant, &game::kFindRecord,
+                                    &game::kMotionsOf, &game::kHandleOf, &game::kQueueLoad, &game::kRelocate,
+                                    &game::kFixModelA, &game::kFixModelB, &game::kFixMotion, &game::kPackageOf, &game::kFromHandle, &game::kDraw, &game::kEnter,
+                                    &game::kLoadEnd, &game::kShowBox})
+        if (!SameCode(*f)) return false;
+    return true;
+}
+
+// Re:Form's KH1 mods (Critical mode, weapon stats) come with a winmm.dll meant for the game's folder, where KH2 would load
+// it too. In our folder only KH1 does, but the game keeps calling Windows' own, and theirs starts at the first call of any
+// of its functions: we make that call. Last in OnInit: its thread puts hooks in as well.
+void WakeReForm() {
+    wchar_t path[MAX_PATH];
+    if (!PathNextTo(g_self, L"ReForm*.dll", path)) return;
+    WIN32_FIND_DATAW found;
+    const HANDLE find = FindFirstFileW(path, &found);
+    if (find == INVALID_HANDLE_VALUE) return;
+    FindClose(find);
+    if (!PathNextTo(g_self, L"winmm.dll", path) || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return;
+    const HMODULE loader = LoadLibraryW(path);
+    const auto time = loader ? reinterpret_cast<DWORD(WINAPI*)()>(GetProcAddress(loader, "timeGetTime")) : nullptr;
+    if (!time) return Log("Re:Form mods: their winmm.dll can't be used (error %lu)", GetLastError());
+    time();
+    Log("Re:Form mods: started from our folder");
+}
+
+// The first faults, so a crash report names a place. The game goes on to handle them (or not) as before.
+LONG CALLBACK LogFault(EXCEPTION_POINTERS* e) {
+    static volatile LONG count = 0;
+    const EXCEPTION_RECORD& r = *e->ExceptionRecord;
+    if (r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || InterlockedIncrement(&count) > 8) return EXCEPTION_CONTINUE_SEARCH;
+    HMODULE m = nullptr;
+    char name[MAX_PATH] = "?";
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       static_cast<LPCWSTR>(r.ExceptionAddress), &m);
+    if (m) GetModuleFileNameA(m, name, MAX_PATH);
+    const char* file = std::strrchr(name, '\\');
+    Log("fault: %s+0x%llX touched 0x%llX (frame %llu)", file ? file + 1 : name,
+        static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(r.ExceptionAddress) - reinterpret_cast<std::uintptr_t>(m)),
+        r.NumberParameters > 1 ? static_cast<unsigned long long>(r.ExceptionInformation[1]) : 0ull, g_frame);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+// SOLO_TEST: our own pose, 1.5 s old, a step to the side.
+bool SoloPartner(const Pose& mine, std::uint32_t nowMs, Pose* out) {
+    static PoseBuffer poses;
+    static Pose late[128];
+    static unsigned n = 0;
+    late[n++ % 128] = mine;
+    if (n < 90) return false;
+    Pose p = late[(n - 90) % 128];
+    p.character = static_cast<std::uint8_t>(g_character == Character::kSora ? Character::kRiku : g_character);
+    p.x += 120.0f;
+    poses.Push(p, nowMs);
+    return poses.At(nowMs, out);
+}
+
+}  // namespace
+
+void Log(const char* fmt, ...) {
+    if (!g_log) return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    std::fprintf(g_log, "[%02d:%02d:%02d.%03d] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    va_list args;
+    va_start(args, fmt);
+    std::vfprintf(g_log, fmt, args);
+    va_end(args);
+    std::fputc('\n', g_log);
+    std::fflush(g_log);
+}
+
+std::uintptr_t Exe() { return g_exe; }
+
+bool Setting(const char* key, char* out, unsigned size) {
+    wchar_t name[64], value[256];
+    out[0] = 0;
+    MultiByteToWideChar(CP_UTF8, 0, key, -1, name, 64);
+    if (!GetPrivateProfileStringW(L"kh1coop", name, L"", value, 256, g_ini)) return false;
+    return WideCharToMultiByte(CP_UTF8, 0, value, -1, out, static_cast<int>(size), nullptr, nullptr) > 0 && out[0];
+}
+
+bool Hook(const game::Function& f, void* detour, void** original) {
+    static const MH_STATUS started = MH_Initialize();
+    void* target = reinterpret_cast<void*>(g_exe + f.at);
+    const bool ok = (started == MH_OK || started == MH_ERROR_ALREADY_INITIALIZED) && SameCode(f) &&
+                    MH_CreateHook(target, detour, original) == MH_OK && MH_EnableHook(target) == MH_OK;
+    Log("hook '%s': %s", f.name, ok ? "on" : "FAILED");
+    return ok;
+}
+
+Pose LocalPose(std::uint32_t nowMs) {
+    static std::uint32_t lastMotion = ~0u;
+    static float lastTime = 0;
+    static std::uint8_t count = 0;
+    Pose p {};
+    p.magic = kPoseMagic;
+    p.version = kVersion;
+    p.timeMs = nowMs;
+    p.character = static_cast<std::uint8_t>(g_character);
+    p.world = static_cast<std::uint8_t>(Read<std::uint32_t>(g_exe + game::kWorld));
+    p.room = static_cast<std::uint8_t>(Read<std::uint32_t>(g_exe + game::kRoom));
+    std::memcpy(p.name, g_name, sizeof(p.name));
+    std::uint32_t hp[4];
+    std::memcpy(hp, reinterpret_cast<const void*>(g_exe + game::kSoraHp), sizeof(hp));
+    for (std::uint32_t& v : hp) v = std::min(v, 9999u);
+    p.hp = static_cast<std::uint16_t>(hp[0]), p.maxHp = static_cast<std::uint16_t>(hp[1]);
+    p.mp = static_cast<std::uint16_t>(hp[2]), p.maxMp = static_cast<std::uint16_t>(hp[3]);
+    RoamPlace(&p, nowMs);
+    const auto sora = Read<std::uintptr_t>(g_exe + game::kSoraActor);
+    const std::uintptr_t first = g_exe + game::kActors;
+    if (sora < first || sora >= first + static_cast<std::uintptr_t>(game::kActorCount) * game::kActorSize ||
+        (Read<std::uint32_t>(sora + game::kStatus) & 3) != 1)
+        return p;
+    if (Read<std::uint32_t>(sora + game::kStatus) & game::kBattleBit) p.flags |= kBattle;
+    if (Read<std::uint32_t>(sora) & 0x4000 || !Read<std::uint32_t>(sora + game::kHeld)) p.flags |= kPlainHands;
+    p.field = !Read<std::uint32_t>(g_exe + game::kInCutscene) && !Read<std::uint32_t>(g_exe + game::kInGummi);
+    p.x = Read<float>(sora + game::kPos);
+    p.y = Read<float>(sora + game::kPos + 4);
+    p.z = Read<float>(sora + game::kPos + 8);
+    p.yaw = Read<float>(sora + game::kYaw);
+    const std::uint32_t motion = Read<std::uint32_t>(sora + game::kMotion) & 0xFFFF;
+    const float time = Read<float>(sora + game::kMotionTime);
+    if (motion != lastMotion || time < lastTime) ++count;
+    lastMotion = motion;
+    lastTime = time;
+    p.motion = static_cast<std::uint16_t>(motion < kMotionSlots ? motion : 0);
+    p.motionCount = count;
+    return p;
+}
+
+}  // namespace kh1coop
+
+// What ../dll/steam_link.cpp needs from the KH2 DLL around it.
+namespace kh2coop {
+void Log(const char* fmt, ...) {
+    char text[512];
+    va_list args;
+    va_start(args, fmt);
+    std::vsnprintf(text, sizeof(text), fmt, args);
+    va_end(args);
+    kh1coop::Log("%s", text);
+}
+int EnvInt(const char*, int fallback) { return fallback; }
+bool CoopActive() { return true; }
+std::uint32_t AvatarLinkPeerAgeMs() { return kh1coop::LinkPeerAgeMs(); }
+void SceneSyncSayRestartToJoin() {}
+}  // namespace kh2coop
+
+using namespace kh1coop;
+
+extern "C" __declspec(dllexport) void OnInit(const wchar_t* modFolder) {
+    wchar_t path[MAX_PATH], name[40];
+    swprintf_s(name, L"kh1coop_%lu.log", GetCurrentProcessId());
+    if (PathNextTo(g_self, name, path)) g_log = _wfsopen(path, L"w", _SH_DENYNO);
+    Log("kh1coop loaded (pid %lu, protocol %u). mod folder: %ls", GetCurrentProcessId(), kVersion,
+        modFolder ? modFolder : L"(null)");
+    g_exe = reinterpret_cast<std::uintptr_t>(GetModuleHandleA(game::kExe));
+    if (!g_exe) return Log("not running inside %s; staying inactive", game::kExe);
+    if (!KnownGame()) {
+        g_exe = 0;
+        return Log("co-op is OFF: the game plays as normal");
+    }
+    BackgroundInit();
+    PathNextTo(GetModuleHandleW(nullptr), L"kh1coop.ini", g_ini);
+    char role[16], who[16], solo[8];
+    const bool host = !(Setting("ROLE", role, sizeof(role)) && _stricmp(role, "friend") == 0);
+    Setting("CHARACTER", who, sizeof(who));
+    Setting("NAME", g_name, sizeof(g_name));
+    g_solo = Setting("SOLO_TEST", solo, sizeof(solo)) ? std::atoi(solo) : 0;
+    const Character chosen = _stricmp(who, "kairi") == 0 ? Character::kKairi : Character::kRiku;
+    g_character = host && !g_solo ? Character::kSora : chosen;
+    AddVectoredExceptionHandler(0, LogFault);
+    g_partner = PartnerInit();
+    if (!g_partner) Log("partner: OFF: the other player can't be shown");
+    RoamInit(g_solo != 0);
+    if (g_solo) Log("SOLO_TEST: a copy of you follows, nothing is connected");
+    else LinkInit(g_character, host);
+    WakeReForm();
+}
+
+extern "C" __declspec(dllexport) void OnFrame() {
+    if (!g_exe) return;
+    const std::uint32_t now = GetTickCount();
+    const Pose mine = LocalPose(now);
+    Pose partner;
+    bool there;
+    if (g_solo) there = SoloPartner(mine, now, &partner);
+    else LinkFrame(mine, now), there = LinkPartner(now, &partner);
+    if (g_partner) PartnerFrame(there ? &partner : nullptr, mine, now);
+    RoamFrame(g_solo ? nullptr : LinkNewest(), mine, now);
+    // One line at the start (the launcher waits for it) and one whenever we go somewhere else.
+    static std::uint32_t last = ~0u;
+    const std::uint32_t place = static_cast<std::uint32_t>(mine.field) << 16 | mine.world << 8 | mine.room;
+    if (place != last) Log("frame %llu world %u room %u %s | HP %u/%u", g_frame, mine.world, mine.room,
+                           mine.field ? "in the field" : "no player", mine.hp, mine.maxHp);
+    last = place;
+    ++g_frame;
+}
+
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        g_self = module;
+        DisableThreadLibraryCalls(module);
+    }
+    return TRUE;
+}

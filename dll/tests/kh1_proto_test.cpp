@@ -1,0 +1,151 @@
+// Self-test of src/kh1/kh1_proto.hpp, no game needed: exit 0 = PASS.
+#include <cstdio>
+#include <limits>
+
+#include "../src/kh1/kh1_proto.hpp"
+#include "../src/kh1/kh1_retarget.hpp"
+
+using namespace kh1coop;
+
+namespace {
+int g_failures = 0;
+void Check(bool ok, const char* what) {
+    std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++g_failures;
+}
+Pose At(std::uint32_t ms, float x) {
+    Pose p {};
+    p.magic = kPoseMagic, p.version = kVersion, p.field = 1, p.world = 1, p.timeMs = ms, p.x = x;
+    return p;
+}
+bool Near(float a, float b, float by = 0.05f) { return std::fabs(a - b) < by; }
+FileJoint Joint(int parent, float x, float y, float z, float turnX = 0) {
+    FileJoint j {{1, 1, 1}, 0, {turnX, 0, 0}, 0, {x, y, z}, static_cast<std::uint32_t>(parent < 0 ? 0x3FF : parent)};
+    return j;
+}
+
+// Hips, a leg down to the foot, an arm with a hand; the smaller body has a hat on its hand that he has nothing for.
+void TestRetarget() {
+    const FileJoint sora[] = {Joint(-1, 0, 100, 0), Joint(0, 0, -100, 0), Joint(0, 20, 0, 0, 0.7f), Joint(2, 10, 0, 0)};
+    const FileJoint body[] = {Joint(-1, 0, 50, 0), Joint(0, 0, -50, 0), Joint(0, 12, 0, 0, -0.4f), Joint(2, 8, 0, 0), Joint(3, 0, 5, 0)};
+    const JointPair pairs[] = {{0, 0}, {1, 1}, {2, 2}, {3, 3}};
+    const BodyMap map {4, 5, pairs, 4, 0, 0, {1, 1, 1, 1}, {1, 1, 1, 1}, 0, -1, {-1, -1}};
+    Retarget r;
+    Check(!r.Set(map, sora, 3, body, 5) && !r.Ready(), "another skeleton than the one we know is refused");
+    Check(r.Set(map, sora, 4, body, 5) && r.Count() == 5, "the known one is taken");
+    // In the room: y goes down, he stands at (300, 40, 500) and hasn't moved from his rest.
+    const Matrix room {{{1, 0, 0, 0}, {0, -1, 0, 0}, {0, 0, -1, 0}, {300, 40, 500, 1}}};
+    std::vector<Matrix> now = RestPose(sora, 4), out(5);
+    for (Matrix& m : now) m = Mul(m, room);
+    r.Apply(now.data(), 40, out.data());
+    const std::vector<Matrix> rest = RestPose(body, 5);
+    bool same = true;
+    for (int i = 0; i < 5; ++i) {
+        const Matrix want = Mul(rest[i], room);
+        for (int a = 0; a < 4; ++a)
+            for (int k = 0; k < 4; ++k) same = same && Near(out[i].m[a][k], want.m[a][k], 0.001f);
+    }
+    Check(same, "his rest is its rest, in his place");
+    // He turns the arm a quarter around z: the hand goes from +x to +y (his up), the length stays the body's.
+    const Matrix quarter {{{0, 1, 0, 0}, {-1, 0, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    now = RestPose(sora, 4);
+    for (int i = 2; i < 4; ++i) {
+        Matrix m = now[i];
+        const float x = m.m[3][0] - 20, y = m.m[3][1] - 100;
+        m = Mul(m, quarter);
+        m.m[3][0] = 20 - y, m.m[3][1] = 100 + x;
+        now[i] = m;
+    }
+    for (Matrix& m : now) m = Mul(m, room);
+    r.Apply(now.data(), 40, out.data());
+    Check(Near(out[3].m[3][0], 312) && Near(out[3].m[3][1], 40 - 58), "an arm that goes up keeps its own length");
+    // (the arm rests turned by 0.4 around x, so 5 along the hand is 4.605 up)
+    Check(Near(out[4].m[3][0], 312 - 4.605f) && Near(out[4].m[3][1], 40 - 58), "what he has nothing for goes along");
+    // A jump: 60 up is 30 up for someone half his size, wherever the ground is.
+    for (Matrix& m : now) m.m[3][1] -= 60;
+    r.Apply(now.data(), 40, out.data());
+    Check(Near(out[1].m[3][1], 40 - 30), "the feet leave the ground in proportion");
+}
+}  // namespace
+
+int main() {
+    TestRetarget();
+    // An even walk (1 unit per ms... every 16 ms), delivered 40..70 ms late, one in seven lost, some swapped.
+    PoseBuffer b;
+    Pose out;
+    Check(!b.At(0, &out), "nothing to show before the first packet");
+    float last = -1, worst = 0;
+    bool forward = true;
+    constexpr std::uint32_t kClock = 0xFFFFF000u;  // their clock wraps on the way
+    for (int i = 0; i < 1200; ++i) {
+        const std::uint32_t sent = 16u * i, now = 5000u + sent;
+        const int from = i - 3 - (i * 7 % 3);  // 48..80 ms old
+        if (from >= 0 && from % 7) b.Push(At(kClock + 16u * from, 0.25f * 16 * from), now);
+        if (i < 40 || !b.At(now, &out)) continue;
+        if (out.x < last) forward = false;
+        if (last >= 0) worst = std::fmax(worst, std::fabs(out.x - last - 4.0f));
+        last = out.x;
+    }
+    Check(forward, "never steps back");
+    Check(worst < 4.5f, "never a jump of more than about one frame");
+    Check(Near(last, 0.25f * (16 * 1199 - 150), 25.0f), "about a tenth of a second and the delay behind");
+
+    b.Clear();
+    b.Push(At(1000, 0), 1000);
+    Check(!b.Push(At(1000, 5), 1001) && !b.Push(At(990, 5), 1002), "a repeated and a late packet are dropped");
+    b.Push(At(1100, 10), 1100);
+    b.At(1150, &out);
+    Check(Near(out.x, 5), "halfway between two poses");
+    b.At(9000, &out);
+    Check(Near(out.x, 10), "a silent player stays where they were");
+    b.Push(At(1200, 5000), 1200);
+    b.At(1250, &out);
+    Check(Near(out.x, 10), "a warp isn't walked");
+    Check(b.Push(At(500000, 1), 1300) && b.Newest().timeMs == 500000, "a restarted game's new clock is taken");
+    Check(b.Push(At(77, 2), 1400) && b.Newest().timeMs == 77, "also when it's an earlier one");
+
+    Pose l = At(1000, 0), r = At(1100, 0);
+    l.yaw = 3.1f, r.yaw = -3.1f;
+    b.Clear();
+    b.Push(l, 1000), b.Push(r, 1100);
+    b.At(1150, &out);
+    Check(std::fabs(out.yaw) > 3.1f, "turns the short way round");
+
+    Pose bad = At(1, 0);
+    Check(Valid(bad), "a good packet");
+    bad.x = std::numeric_limits<float>::quiet_NaN();
+    Check(!Valid(bad), "no NaN");
+    bad = At(1, 1e9f);
+    Check(!Valid(bad), "nothing out of any world");
+    bad = At(1, 0), bad.character = 3;
+    Check(!Valid(bad), "only our characters");
+    bad = At(1, 0), bad.motion = kMotionSlots;
+    Check(!Valid(bad), "only real motions");
+    bad = At(1, 0), bad.version = kVersion + 1;
+    Check(!Valid(bad), "only this version");
+
+    // Two games loading: `me` finished, `they` as last heard.
+    LoadWait w;
+    Pose they = At(1, 0);
+    they.world = 3, they.room = 2, they.flags = kLoadingNow;
+    Check(!w.Holds(nullptr, 0, 3, 2, 100), "alone: a load isn't held"), w.Done();
+    Check(!w.Holds(&they, LoadWait::kSilentMs, 3, 2, 100), "nor for a silent player"), w.Done();
+    Check(!w.Holds(&they, 0, 3, 1, 100) && (w.Done(), !w.Holds(&they, 0, 4, 2, 100)), "nor for one loading another room"), w.Done();
+    they.flags = kInRoom;
+    Check(!w.Holds(&they, 0, 3, 2, 100), "nor for one who is there already"), w.Done();
+    they.flags = kLoadingNow;
+    Check(w.Holds(&they, 0, 3, 2, 0xFFFFFF00u) && w.Holds(&they, 0, 3, 2, 100), "held while they load the same room");
+    they.flags = kLoadingNow | kLoadDone;
+    Check(!w.Holds(&they, 0, 3, 2, 200) && w.HeldMs() == 456, "until they are ready too");
+    they.flags = kLoadingNow;
+    Check(!w.Holds(&they, 0, 3, 2, 210), "and never again in the same load"), w.Done();
+    Check(w.Holds(&they, 0, 3, 2, 1000) && w.Holds(&they, 0, 3, 2, 5999) && !w.Holds(&they, 0, 3, 2, 6000), "5 seconds at most");
+
+    std::uint8_t text[8];
+    GameText("Sora!", text, sizeof(text));
+    Check(std::memcmp(text, "\x3D\x53\x56\x45\x5F", 6) == 0, "the game's own letters");
+    GameText("a\x01\xC3\nb c_d", text, 6);
+    Check(std::memcmp(text, "\x45\x46\x01\x47\x01", 6) == 0, "unknown letters are left out, a long text is cut");
+    std::printf(g_failures ? "%d FAILED\n" : "PASS\n", g_failures);
+    return g_failures != 0;
+}
