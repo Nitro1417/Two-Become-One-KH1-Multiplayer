@@ -8,7 +8,7 @@
 namespace kh1coop {
 
 constexpr std::uint32_t kPoseMagic = 0x5031484B;  // "KH1P"
-constexpr std::uint16_t kVersion = 3;             // raised when Pose changes: both players need the same
+constexpr std::uint16_t kVersion = 4;             // raised when Pose changes: both players need the same
 constexpr int kMotionSlots = 352;                 // a .mset's slot table
 
 enum class Character : std::uint8_t { kSora, kRiku, kKairi, kCount };
@@ -20,6 +20,7 @@ constexpr std::uint8_t kLoadDone = 4;  // with kLoadingNow: ready behind the bla
 constexpr std::uint8_t kAtEvent = 8;   // a scene has been running for a while
 constexpr std::uint8_t kBattle = 16;   // in battle stance: another way to stand, walk and run in the same slot
 constexpr std::uint8_t kPlainHands = 32;  // the other thing the game chooses such a variant by (Variant in kh1_game.hpp)
+constexpr std::uint8_t kPaused = 64;      // the game's PAUSE is up
 constexpr std::uint8_t kNoEntrance = 0xFF;
 
 #pragma pack(push, 1)
@@ -36,6 +37,7 @@ struct Pose {
     float x, y, z, yaw;
     std::uint16_t hp, maxHp, mp, maxMp;
     std::uint8_t entrance;    // of `room`, in its world's table
+    std::uint8_t pauseCount;  // goes up when this player pauses or goes on themselves (PauseShare)
     char name[21];
 };
 #pragma pack(pop)
@@ -81,6 +83,90 @@ private:
     bool waiting_ = false, over_ = false;
     std::uint32_t since_ = 0, heldMs_ = 0;
     const char* why_ = nullptr;
+};
+
+// The shared PAUSE, for two players in the same room, as in the KH2 mod: what one of them does, the other's game does too,
+// so either can end it. Only a player's own doing counts (`count`): a pause that followed another is no news.
+class PauseShare {
+public:
+    std::uint8_t count = 0;
+    bool Wants() const { return want_; }   // what our game should be: act when it differs from what it is
+    // paused = our game now; together = they are in our room and heard of lately.
+    void Frame(bool paused, bool together, bool peerPaused, std::uint8_t peerCount) {
+        if (paused != was_) {
+            if (paused != want_) ++count, followed_ = false;  // nobody asked for it: our player did
+            was_ = want_ = paused;
+        }
+        if (together) {
+            const bool news = !together_ || peerCount != peerCount_;
+            if (news && peerPaused != want_ && (together_ || peerPaused)) want_ = peerPaused, followed_ = peerPaused;
+            peerCount_ = peerCount;
+        } else if (followed_) {
+            want_ = followed_ = false;  // they went away: don't leave us in their pause
+        }
+        together_ = together;
+    }
+
+private:
+    bool was_ = false, want_ = false, together_ = false, followed_ = false;
+    std::uint8_t peerCount_ = 0;
+};
+
+// Is the other game still there? Silence this long after it was connected = lost; the player may go on alone until it is
+// back, which it notices by itself (as the KH2 mod's link_watch.cpp).
+class LinkWatch {
+public:
+    static constexpr std::uint32_t kLostMs = 3000;
+    enum State { kNever, kConnected, kLost, kAlone };
+    State Frame(std::uint32_t ageMs) {
+        if (ageMs < kLostMs) state_ = kConnected;
+        else if (state_ == kConnected) state_ = kLost;
+        return state_;
+    }
+    void GoOnAlone() { if (state_ == kLost) state_ = kAlone; }
+    State Now() const { return state_; }
+
+private:
+    State state_ = kNever;
+};
+
+// Two players who come out of the same door stand in each other. For a moment after either appears, each goes half of what
+// is missing to kClear, kClear in all at most (the KH2 mod's spawn_step.cpp). Gives the step for this frame.
+class StepApart {
+public:
+    static constexpr float kClear = 110.0f, kMost = 8.0f;
+    static constexpr int kFrames = 45, kGuestFirst = 15;
+    void Reset() { left_ = 0, wasHere_ = false, inField_ = false; }
+    void Alone() { left_ = 0, wasHere_ = false, inField_ = true; }  // in the field, and they aren't here nor on their way
+    // side: host 1, friend -1. here = the other one stands in this room at (px, pz).
+    bool Frame(float side, float x, float z, float yaw, bool here, float px, float pz, float* dx, float* dz) {
+        if (!inField_) left_ = kFrames, wait_ = 0, went_ = 0, tx_ = x + std::cos(yaw) * side * kClear / 2, tz_ = z - std::sin(yaw) * side * kClear / 2,
+                       cx_ = std::cos(yaw) * side, cz_ = -std::sin(yaw) * side;
+        else if (here && !wasHere_ && !left_) left_ = kFrames, wait_ = kGuestFirst, went_ = 0, tx_ = x, tz_ = z,
+                       cx_ = std::cos(yaw) * side, cz_ = -std::sin(yaw) * side;
+        inField_ = true;
+        wasHere_ = here;
+        if (!left_) return false;
+        --left_;
+        if (wait_ && wait_--) return false;
+        float vx = tx_ - x, vz = tz_ - z;
+        if (here) {
+            const float ax = x - px, az = z - pz, d = std::hypot(ax, az), need = (kClear - d) / 2 + 1;
+            if (d >= kClear) return false;
+            vx = d > 20 ? ax / d * need : cx_ * need;
+            vz = d > 20 ? az / d * need : cz_ * need;
+        }
+        const float n = std::hypot(vx, vz);
+        if (n < 2) return false;
+        const float f = n > kMost ? kMost / n : 1;
+        if ((went_ += n * f) > kClear) return left_ = 0, false;
+        return *dx = vx * f, *dz = vz * f, true;
+    }
+
+private:
+    int left_ = 0, wait_ = 0;
+    bool wasHere_ = false, inField_ = false;
+    float went_ = 0, tx_ = 0, tz_ = 0, cx_ = 0, cz_ = 0;
 };
 
 // Into the game's own letters; what we don't know the code of is left out. Always ends in 0.

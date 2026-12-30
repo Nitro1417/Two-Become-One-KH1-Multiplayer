@@ -36,11 +36,29 @@ void LinkFrame(const Pose& mine, std::uint32_t nowMs);
 bool LinkPartner(std::uint32_t nowMs, Pose* out);  // the other player's pose to show now; false = not connected
 const Pose* LinkNewest();                          // the last thing heard of them, not smoothed; null = not connected
 std::uint32_t LinkPeerAgeMs();
+bool LinkHost();
+const char* PeerName();   // also after they left
 
 void BackgroundInit();  // test mode without window focus or real input (kh1_background.cpp); off in normal play
 
 bool PartnerInit();
 void PartnerFrame(const Pose* partner, const Pose& mine, std::uint32_t nowMs);  // null = nobody to show
+
+void SaveInit(bool coop);  // the co-op save file instead of the player's own (kh1_save.cpp)
+void SaveFrame();
+
+void FrameWork();          // everything we do in a frame (kh1_main.cpp)
+
+bool PauseInit();
+void PausePlace(Pose* mine);
+void PauseFrame(const Pose* peer, const Pose& mine);
+void PauseHold(bool on);        // keeps the game paused, whatever Start does
+bool PauseHeldUp();             // it is, because of that
+std::uint32_t TakeButtons();    // what was pressed since the last call
+
+void WatchFrame(std::uint32_t nowMs);  // the waiting message and the connection-lost screen (kh1_watch.cpp)
+std::uint32_t LoadHeldMs();            // how long the black screen has waited for the other player, 0 = it doesn't
+void GoToTitle();                      // now, or nothing if it can't be done yet: ask again
 
 void RoamInit(bool solo);
 void RoamPlace(Pose* mine, std::uint32_t nowMs);   // fills in flags and entrance

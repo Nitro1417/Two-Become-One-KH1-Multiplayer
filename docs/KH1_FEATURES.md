@@ -12,16 +12,16 @@ State: `seen` = works in the real game (solo test); `done` = built, not yet seen
 | Free roam: each player goes anywhere, in any world. A door never takes the other one along | free_roam, follow | done |
 | F6 loads the other player's room (KH1: the version of it your own story is at) | free_roam | seen |
 | Loading into the same room together: both leave the black screen at once (5 s at most) | load_barrier | done |
-| A black wait says why: "Waiting for <name> to load in / to finish the scene / to come here too" | wait_screen | - |
-| The two players are set a step apart after a load, so they don't push each other | spawn_step | - |
+| A black wait says why: "Waiting for <name> to load in / to finish the scene / to come here too" | wait_screen | load wait only: works against a stand-in friend 2026-12-30 |
+| The two players are set a step apart after a load, so they don't push each other | spawn_step | works against a stand-in friend 2026-12-30 |
 | Names and notices in the game: joined, left, went down, at a story event | notices | part: not "went down" |
 | Smooth movement of the other player | avatar_link, puppet | seen |
 | The other player's own weapon, in this world's look | copy_blade | - |
 | Their HP on the HUD with their face; KO face when down | party_hud | - |
 | Their box and model on the pause menu's top screen | menu_sora | - |
 | Their voice in battle | roxas_voice | - |
-| Only the **combat pause** is shared. The full menu stays each player's own and stops nobody else | pause_sync | - |
-| Connection lost: a screen with Continue Alone / Title Screen, closes by itself when they are back | link_watch, link_menu | part: log and launcher only |
+| Only the **combat pause** is shared. The full menu stays each player's own and stops nobody else | pause_sync | works against a stand-in friend 2026-12-30 |
+| Connection lost: a screen with Continue Alone / Title Screen, closes by itself when they are back | link_watch, link_menu | works against a stand-in friend 2026-12-30 |
 
 ## Story
 
@@ -64,8 +64,8 @@ State: `seen` = works in the real game (solo test); `done` = built, not yet seen
 | Each player's own: level, equipment, abilities, and what they buy, sell or make | story_sync, savesync.py | as the game is |
 | "Buy 4 Partner" in the shop: you pay, they get it | coop_menus | - |
 | NEW GAME > Co-op: starts for both once both said Yes ("1/2"), with the host's difficulty | new_game_menu | - |
-| LOAD (CO-OP) on the title screen; co-op saves are a file of their own | title_menu, coop_save | - |
-| Solo saves can't be written while co-op is on | save_guard | - |
+| LOAD (CO-OP) on the title screen; co-op saves are a file of their own | title_menu, coop_save | own file: works against a stand-in friend 2026-12-30; no title entry |
+| Solo saves can't be written while co-op is on | save_guard | works against a stand-in friend 2026-12-30 |
 
 Sharing pickups needs **one set of drops** for both games (the host's), gone for both once taken: with a set in each game,
 as KH2's DLL has it, everything would count twice. A sale or a purchase must not look like a pickup (`savesync.py` tells

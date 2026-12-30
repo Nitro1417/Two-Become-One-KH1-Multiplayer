@@ -107,6 +107,27 @@ Still to see: two PCs, the shared load with a real friend, a cutscene, a boss, a
 
 Both players need the same difficulty and weapon mods once enemies are shared.
 
+## The safe base (step 1, 2026-12-30)
+
+- **Co-op saves** (`kh1_save.cpp`): `Documents\My Games\KINGDOM HEARTS HD 1.5+2.5 ReMIX\KH1 Coop\KHFM_WW.png`, empty at
+  first, with a `.bak` of how it was before each session's first save. KH1 keeps its save file in memory behind one pointer
+  (exe+0x22C9DB0; opened by exe+0x11DF40, written by exe+0x11F7B0, one entry stored by exe+0x11F2E0): we open our file as a
+  second one and put the pointer on it. While co-op is on, the Steam save can't be written, whatever fails.
+- **When it is co-op**: with `START=launcher` in the ini, only if PLAY left `kh1coop.start` (used once, ten minutes) or Steam's
+  Join Game started it (`+kh1coop`). Any other start is the plain game with the player's own saves. Until the title menu has
+  its own co-op entries (step 7) this decides which saves are used. The solo test uses the player's own saves.
+- **Shared PAUSE** (`kh1_pause.cpp`, rule `PauseShare`): PAUSE is a loop in exe+0x17F590, which the game only enters in a fight
+  or an event. To follow the other player we call it ourselves with Start "pressed", so it works outside a fight as well.
+  Same room only; either player ends it; the full menu stays each player's own.
+- **Connection lost** (`kh1_watch.cpp`): 3 s of silence. PAUSE is held up, and a panel of ours (`kh1_screen.cpp`) has Continue
+  Alone and Title Screen; no pick in the first 1.5 s. Gone by itself when they are back. The same panel says "Waiting for ... to
+  load in" when the black screen has waited a second.
+- **A step apart** (`StepApart`): out of the same door, each goes half the way to 110 apart, 8 a frame, 45 frames and
+  110 in all at most. Nobody in the room or on the way to it: no step.
+- Tried in the real game with a stand-in friend: all of the above. Not yet: PAUSE in a real fight or event, the panel seen
+  on the screen (background tests don't show it), two PCs.
+- Test: `kh1_friend <port> <code> <file>` stands in for the friend against a real game; `kh1_screen_test` draws the panels.
+
 ## Known limits
 
 - Sora's motions exist in versions per world (`xa_ex_0010_pp/pc/tz/he/ew_lb.mset`); ours always uses the full one. The

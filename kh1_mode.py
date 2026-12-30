@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 GAME_EXE = "KINGDOM HEARTS FINAL MIX.exe"
 DLL = os.path.join(HERE, "kh1coop.dll")
 GAME_INI = "kh1coop.ini"
+START_MARK = "kh1coop.start"               # PLAY was pressed: the DLL takes it away; without it KH1 is the plain game
 LOG_NAME = "kh1coop"                       # kh1coop_<pid>.log, next to the DLL
 CHARACTERS = ("sora", "riku", "kairi")     # Sora hosts, the others join
 
@@ -45,7 +46,9 @@ def install(openkh):
 def write_game_ini(game_dir, character, name="", code="", steam=False, solo=False, local_port=27711):
     """True if it changed: the game reads it only when it starts."""
     joining = role(character) == "join"
-    lines = ["[kh1coop]", "PEER=" + ("steam" if steam else "local"), "ROLE=" + ("friend" if joining else "host"),
+    with open(os.path.join(game_dir, START_MARK), "w") as f:
+        f.write("PLAY")
+    lines = ["[kh1coop]", "START=launcher", "PEER=" + ("steam" if steam else "local"), "ROLE=" + ("friend" if joining else "host"),
              "CHARACTER=" + character, "NAME=" + dll_mode.display_name(name)]
     if solo:   # nobody else: a copy of the player follows them
         lines.append("SOLO_TEST=1")
@@ -80,6 +83,8 @@ EVENTS = [
     ("Steam still not ready", "err", "Steam isn't answering: is it open and online?",
      "Steam isn't answering: is it open and online?"),
     ("co-op is OFF", "err", "This KH1 version isn't supported: co-op is off", "This KH1 version isn't supported: co-op is off"),
+    ("co-op saves: can't be used", "err", "The co-op saves can't be opened, so nothing can be saved: use Copy logs",
+     "The co-op saves can't be opened, so nothing can be saved: use Copy logs"),
     ("can't be shown", "err", "Your friend can't be shown in this game: use Copy logs",
      "Your friend can't be shown in this game: use Copy logs"),
 ]

@@ -146,6 +146,71 @@ int main() {
     Check(std::memcmp(text, "\x3D\x53\x56\x45\x5F", 6) == 0, "the game's own letters");
     GameText("a\x01\xC3\nb c_d", text, 6);
     Check(std::memcmp(text, "\x45\x46\x01\x47\x01", 6) == 0, "unknown letters are left out, a long text is cut");
+    {   // two games, a frame each in turn; each does what its rule wants at once
+        struct Game { PauseShare s; bool paused = false; } one, two;
+        const auto run = [&](bool near) {
+            for (int i = 0; i < 4; ++i)
+                for (Game* g : {&one, &two}) {
+                    Game& o = g == &one ? two : one;
+                    g->s.Frame(g->paused, near, o.paused, o.s.count);
+                    g->paused = g->s.Wants();
+                }
+        };
+        run(true);
+        Check(!one.paused && !two.paused, "nobody paused");
+        one.paused = true, run(true);
+        Check(one.paused && two.paused && two.s.count == 0, "one pauses, both are paused");
+        two.paused = false, run(true);
+        Check(!one.paused && !two.paused, "either can end it");
+        one.paused = two.paused = true, run(true);
+        Check(one.paused && two.paused, "both pause at once");
+        one.paused = false, run(true);
+        Check(!one.paused && !two.paused, "one ends it for both");
+        one.paused = true, run(false);
+        Check(one.paused && !two.paused, "not in another room");
+        run(true);
+        Check(one.paused && two.paused, "walking in on a pause joins it");
+        run(false);
+        Check(one.paused && !two.paused, "gone again: only the one who paused stays paused");
+        PauseShare late;  // our menu was open: their pause came and went
+        late.Frame(false, true, false, 0), late.Frame(false, true, true, 1);
+        const bool wanted = late.Wants();
+        late.Frame(false, true, false, 2);
+        Check(wanted && !late.Wants() && late.count == 0, "a pause we couldn't follow in time is forgotten");
+    }
+    {
+        LinkWatch watch;
+        Check(watch.Frame(~0u) == LinkWatch::kNever && watch.Frame(10) == LinkWatch::kConnected && watch.Frame(2999) == LinkWatch::kConnected,
+              "never connected is not lost");
+        Check(watch.Frame(3000) == LinkWatch::kLost, "3 s of silence: lost");
+        watch.GoOnAlone();
+        Check(watch.Frame(60000) == LinkWatch::kAlone && watch.Frame(5) == LinkWatch::kConnected, "alone until they are back");
+    }
+    {
+        StepApart h, f;
+        float hx = 0, hz = 0, fx = 0, fz = 0, most = 0;
+        for (int i = 0; i < 60; ++i) {
+            float dx = 0, dz = 0, ex = 0, ez = 0;
+            h.Frame(1, hx, hz, 0.7f, i > 5, fx, fz, &dx, &dz);
+            f.Frame(-1, fx, fz, 0.7f, i > 5, hx, hz, &ex, &ez);
+            most = std::fmax(most, std::fmax(std::hypot(dx, dz), std::hypot(ex, ez)));
+            hx += dx, hz += dz, fx += ex, fz += ez;
+        }
+        const float d = std::hypot(hx - fx, hz - fz);
+        Check(d > 100 && d < 130 && most < 8.1f, "out of the same door: a step apart, in small steps");
+        float dx = 0, dz = 0;
+        Check(!h.Frame(1, fx, fz, 0, true, fx, fz, &dx, &dz), "later they may stand where they like");
+        StepApart far;
+        far.Alone();
+        Check(!far.Frame(1, 0, 0, 0, false, 0, 0, &dx, &dz), "nobody on the way: no step");
+        bool first = false, later = false;
+        for (int i = 0; i < 30; ++i) (i < StepApart::kGuestFirst ? first : later) |= far.Frame(1, 0, 0, 0, true, 0, 0, &dx, &dz);
+        Check(!first && later, "who comes in on us steps away first, then we help");
+        StepApart wall;  // it never gets anywhere
+        int moves = 0;
+        for (int i = 0; i < 200; ++i) moves += wall.Frame(1, 0, 0, 0, true, 0, 0, &dx, &dz);
+        Check(moves > 5 && moves * StepApart::kMost <= StepApart::kClear, "against a wall, or followed, it gives up");
+    }
     std::printf(g_failures ? "%d FAILED\n" : "PASS\n", g_failures);
     return g_failures != 0;
 }

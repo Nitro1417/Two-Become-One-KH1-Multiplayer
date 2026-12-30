@@ -24,7 +24,8 @@ target_include_directories(minhook_lib PUBLIC ${minhook_SOURCE_DIR}/include)
 
 # src/dll holds what came from the KH2 mod (join-code check, Steam connection): copies of our own, changed here only.
 add_library(kh1coop SHARED src/kh1/kh1_main.cpp src/kh1/kh1_link.cpp src/kh1/kh1_partner.cpp
-    src/kh1/kh1_roam.cpp src/kh1/kh1_background.cpp src/dll/steam_link.cpp)
+    src/kh1/kh1_roam.cpp src/kh1/kh1_save.cpp src/kh1/kh1_pause.cpp
+    src/kh1/kh1_watch.cpp src/kh1/kh1_screen.cpp src/kh1/kh1_background.cpp src/dll/steam_link.cpp)
 target_link_libraries(kh1coop PRIVATE ws2_32 bcrypt minhook_lib)
 target_compile_definitions(kh1coop PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
     KH2COOP_STEAM_STATUS="KH1 Co-op: hosting" KH2COOP_STEAM_CONNECT="+kh1coop")
@@ -37,6 +38,13 @@ target_compile_definitions(link_key_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(link_key_test PRIVATE bcrypt)
 add_executable(kh1_proto_test tests/kh1_proto_test.cpp)
 target_compile_options(kh1_proto_test PRIVATE /W4 /permissive-)
+add_executable(kh1_screen_test tests/kh1_screen_test.cpp)
+target_compile_definitions(kh1_screen_test PRIVATE NOMINMAX UNICODE)
+target_link_libraries(kh1_screen_test PRIVATE gdi32 user32)
+# A friend who isn't there, for a real game on this PC.
+add_executable(kh1_friend tests/kh1_friend.cpp)
+target_compile_definitions(kh1_friend PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(kh1_friend PRIVATE ws2_32 bcrypt)
 # kh1coop.dll against KH1's real code, without starting the game (needs the player's own exe and extracted files).
 add_executable(kh1_harness tests/kh1_harness.cpp)
 target_compile_options(kh1_harness PRIVATE /W4 /permissive-)

@@ -29,6 +29,8 @@ key::Session g_session;
 std::uint32_t g_helloAt = 0, g_heardAt = 0;
 bool g_heard = false;
 PoseBuffer g_poses;
+char g_name[21] = "the other player";
+bool g_host = true;
 std::uint32_t g_told = 0;  // problems already logged, a bit each
 
 void Once(int bit, const char* text) {
@@ -72,10 +74,11 @@ void OnPose(const char* data, int len, std::uint32_t nowMs) {
         if (*c < 32 || *c > 126) *c = '?';
     if (!Valid(p)) return Once(3, "a packet that makes no sense was left out");
     if (!g_poses.Push(p, nowMs)) return;
+    static constexpr const char* kNames[] = {"Sora", "Riku", "Kairi"};
     g_heardAt = nowMs;
     g_heard = true;
+    strcpy_s(g_name, p.name[0] ? p.name : kNames[p.character]);
     if (!g_connected) {
-        static constexpr const char* kNames[] = {"Sora", "Riku", "Kairi"};
         g_connected = true;
         Log("link: game connected: %s as %s", p.name[0] ? p.name : "the other player", kNames[p.character]);
     }
@@ -135,7 +138,11 @@ bool OpenSocket(bool host) {
 
 }  // namespace
 
+bool LinkHost() { return g_host; }
+const char* PeerName() { return g_name; }
+
 void LinkInit(Character mine, bool host) {
+    g_host = host;
     char peer[64] = {}, code[64] = {};
     if (!Setting("PEER", peer, sizeof(peer))) return Log("link: no PEER in kh1coop.ini: playing alone");
     if (_strnicmp(peer, "steam", 5) == 0) {

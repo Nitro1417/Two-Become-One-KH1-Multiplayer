@@ -6,6 +6,7 @@
 //   CHARACTER=riku / kairi                    who the friend plays
 //   JOIN_CODE=, LOCAL_IP=<ip:port>, LISTEN=   for PEER=local, as in the KH2 mod
 //   NAME=                                     shown in the other player's log and launcher
+//   START=launcher                           co-op only when the launcher (or a friend's Join Game) starts the game
 //   SOLO_TEST=1                               no friend: a copy (CHARACTER) does what you did a second and a half ago
 #include <windows.h>
 
@@ -21,6 +22,7 @@
 #include "../dll/avatar_link.hpp"
 #include "../dll/scene_sync.hpp"
 #include "kh1.hpp"
+#include "kh1_screen.hpp"
 
 namespace kh1coop {
 namespace {
@@ -58,9 +60,28 @@ bool KnownGame() {
     for (const game::Function* f : {&game::kSpawn, &game::kRemove, &game::kPlayMotion, &game::kSetMotion, &game::kNextMotion, &game::kVariant, &game::kFindRecord,
                                     &game::kMotionsOf, &game::kHandleOf, &game::kQueueLoad, &game::kRelocate,
                                     &game::kFixModelA, &game::kFixModelB, &game::kFixMotion, &game::kPackageOf, &game::kFromHandle, &game::kDraw, &game::kEnter,
-                                    &game::kLoadEnd, &game::kShowBox})
+                                    &game::kLoadEnd, &game::kShowBox, &game::kSaveOpen, &game::kFindEntry, &game::kNew, &game::kPauseLoop})
         if (!SameCode(*f)) return false;
     return true;
+}
+
+// With START=launcher a KH1 started from Steam is the plain game with the player's own saves. PLAY leaves kh1coop.start
+// beside the ini, which counts once and for ten minutes; Steam's Join Game puts "+kh1coop" on the command line.
+bool StartedForCoop() {
+    char start[16];
+    if (!Setting("START", start, sizeof(start))) return true;
+    wchar_t mark[MAX_PATH];
+    wcscpy_s(mark, g_ini);
+    wcscpy_s(std::wcsrchr(mark, L'.'), 8, L".start");
+    WIN32_FILE_ATTRIBUTE_DATA info {};
+    if (GetFileAttributesExW(mark, GetFileExInfoStandard, &info)) {
+        FILETIME now;
+        GetSystemTimeAsFileTime(&now);
+        const auto ticks = [](const FILETIME& t) { return static_cast<long long>(t.dwHighDateTime) << 32 | t.dwLowDateTime; };
+        DeleteFileW(mark);
+        if (ticks(now) - ticks(info.ftLastWriteTime) < 600LL * 10000000) return true;
+    }
+    return std::wcsstr(GetCommandLineW(), L"+kh1coop") != nullptr;
 }
 
 // Re:Form's KH1 mods (Critical mode, weapon stats) come with a winmm.dll meant for the game's folder, where KH2 would load
@@ -164,6 +185,7 @@ Pose LocalPose(std::uint32_t nowMs) {
     p.hp = static_cast<std::uint16_t>(hp[0]), p.maxHp = static_cast<std::uint16_t>(hp[1]);
     p.mp = static_cast<std::uint16_t>(hp[2]), p.maxMp = static_cast<std::uint16_t>(hp[3]);
     RoamPlace(&p, nowMs);
+    PausePlace(&p);
     const auto sora = Read<std::uintptr_t>(g_exe + game::kSoraActor);
     const std::uintptr_t first = g_exe + game::kActors;
     if (sora < first || sora >= first + static_cast<std::uintptr_t>(game::kActorCount) * game::kActorSize ||
@@ -220,6 +242,11 @@ extern "C" __declspec(dllexport) void OnInit(const wchar_t* modFolder) {
     }
     BackgroundInit();
     PathNextTo(GetModuleHandleW(nullptr), L"kh1coop.ini", g_ini);
+    if (!StartedForCoop()) {
+        WakeReForm();
+        g_exe = 0;
+        return Log("co-op: not started from the launcher: the game plays as normal, with your own saves");
+    }
     char role[16], who[16], solo[8];
     const bool host = !(Setting("ROLE", role, sizeof(role)) && _stricmp(role, "friend") == 0);
     Setting("CHARACTER", who, sizeof(who));
@@ -231,13 +258,16 @@ extern "C" __declspec(dllexport) void OnInit(const wchar_t* modFolder) {
     g_partner = PartnerInit();
     if (!g_partner) Log("partner: OFF: the other player can't be shown");
     RoamInit(g_solo != 0);
+    PauseInit();
+    ScreenInit();
+    SaveInit(!g_solo);
     if (g_solo) Log("SOLO_TEST: a copy of you follows, nothing is connected");
     else LinkInit(g_character, host);
     WakeReForm();
 }
 
-extern "C" __declspec(dllexport) void OnFrame() {
-    if (!g_exe) return;
+void kh1coop::FrameWork() {
+    SaveFrame();
     const std::uint32_t now = GetTickCount();
     const Pose mine = LocalPose(now);
     Pose partner;
@@ -246,6 +276,8 @@ extern "C" __declspec(dllexport) void OnFrame() {
     else LinkFrame(mine, now), there = LinkPartner(now, &partner);
     if (g_partner) PartnerFrame(there ? &partner : nullptr, mine, now);
     RoamFrame(g_solo ? nullptr : LinkNewest(), mine, now);
+    PauseFrame(g_solo ? nullptr : LinkNewest(), mine);
+    if (!g_solo) WatchFrame(now);
     // One line at the start (the launcher waits for it) and one whenever we go somewhere else.
     static std::uint32_t last = ~0u;
     const std::uint32_t place = static_cast<std::uint32_t>(mine.field) << 16 | mine.world << 8 | mine.room;
@@ -253,6 +285,10 @@ extern "C" __declspec(dllexport) void OnFrame() {
                            mine.field ? "in the field" : "no player", mine.hp, mine.maxHp);
     last = place;
     ++g_frame;
+}
+
+extern "C" __declspec(dllexport) void OnFrame() {
+    if (g_exe) FrameWork();
 }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {

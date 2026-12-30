@@ -27,6 +27,7 @@ using ShowBoxFn = void(__fastcall*)(std::uintptr_t, const std::uint8_t*, const s
 
 LoadEndFn g_loadEnd = nullptr;
 LoadWait g_wait;
+bool g_holds = false;
 bool g_solo = false;
 
 struct Place {
@@ -55,7 +56,8 @@ std::uint8_t EntranceOf(int room, std::uint32_t first) {
 std::uint64_t __fastcall HookLoadEnd() {
     if (!Now(kFading)) {
         const std::uint8_t world = static_cast<std::uint8_t>(Now(kWorld)), room = static_cast<std::uint8_t>(Now(kRoom));
-        if (g_wait.Holds(LinkNewest(), LinkPeerAgeMs(), world, room, GetTickCount())) return 0;
+        g_holds = g_wait.Holds(LinkNewest(), LinkPeerAgeMs(), world, room, GetTickCount());
+        if (g_holds) return 0;
     }
     const std::uint64_t done = g_loadEnd();
     if (done && g_wait.Waiting()) {
@@ -91,6 +93,25 @@ const char* GoTo(const Place& to) {
     Write<std::uint32_t>(Exe() + kNextEntrance, to.entrance);
     Write<std::uint32_t>(Exe() + kCountdown, 2);
     return nullptr;
+}
+
+// Two players on one spot step apart (StepApart in kh1_proto.hpp): small steps, which the game's own walls still stop.
+void Step(const Pose* peer, const Pose& mine) {
+    static StepApart step;
+    if (!mine.field || Now(kLoading)) return step.Reset();
+    if (Now(kMenuOpen)) return;
+    if (!peer) return step.Alone();
+    const bool here = peer->field && peer->world == mine.world && peer->room == mine.room;
+    const bool coming = peer->flags & kLoadingNow && peer->world == mine.world && peer->room == mine.room;
+    if (!here && !coming) return step.Alone();
+    float dx, dz;
+    if (!step.Frame(LinkHost() ? 1.0f : -1.0f, mine.x, mine.z, mine.yaw, here, peer->x, peer->z, &dx, &dz)) return;
+    const auto sora = Read<std::uintptr_t>(Exe() + kSoraActor);
+    Write<float>(sora + kPos, mine.x + dx);
+    Write<float>(sora + kPos + 8, mine.z + dz);
+    static std::uint32_t said = 0;
+    if (GetTickCount() - said > 2000) Log("roam: a step to the side, the other player %s", here ? "stands here" : "comes here too");
+    said = GetTickCount();
 }
 
 bool F6Pressed() {
@@ -177,6 +198,23 @@ void Notice(const char* title, const char* line1, const char* line2, std::uint32
     m.until = until;
 }
 
+// "joined" and "left" undo each other while the first hasn't been shown.
+void CameOrWent(const char* name, bool came) {
+    static constexpr const char* kSays[] = {"left the game", "joined the game"};
+    if (g_queued && std::strcmp(g_queue[g_queued - 1].line[0], kSays[!came]) == 0) --g_queued;
+    else Notice(name, kSays[came]);
+}
+
+std::uint32_t LoadHeldMs() { return g_holds ? g_wait.HeldMs() : 0; }
+
+// As the game starts: its first mode clears everything away, then comes the title. By the countdown F6 uses, too.
+void GoToTitle() {
+    if (Now(kLoading) || Now(kCountdown) || Now(kMenuOpen) || Now(kFading) || Now(kScriptState) & kScriptsStop) return;
+    Log("roam: to the title screen");
+    Write<std::uint32_t>(Exe() + kNextMode, kModeStart);
+    Write<std::uint32_t>(Exe() + kCountdown, 2);
+}
+
 void RoamInit(bool solo) {
     g_solo = solo;
     if (!Hook(kLoadEnd, reinterpret_cast<void*>(&HookLoadEnd), reinterpret_cast<void**>(&g_loadEnd)))
@@ -209,7 +247,7 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
     static std::uint32_t offerAt = 0;
     if (peer) {
         std::memcpy(name, NameOf(*peer), std::strlen(NameOf(*peer)) + 1);
-        if (!joined && peer->field) joined = true, Notice(name, "joined the game");
+        if (!joined && peer->field) joined = true, CameOrWent(name, true);
         const bool event = peer->flags & kAtEvent;
         if (event && !atEvent) offer = true, offerAt = nowMs;
         atEvent = event;
@@ -220,10 +258,11 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
                 Notice(name, "is at a story event", "press F6 to join");
         }
     } else {
-        if (joined) Notice(name, "left the game");
+        if (joined) CameOrWent(name, false);
         joined = atEvent = offer = false;
     }
 
+    Step(peer, mine);
     Place to;
     if (peer) to = {peer->world, peer->room, peer->entrance, (peer->flags & kInRoom) != 0};
     if (g_solo && mine.flags & kInRoom) {
