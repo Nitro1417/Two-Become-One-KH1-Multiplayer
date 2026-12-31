@@ -12,6 +12,7 @@ namespace kh1coop {
 void Log(const char* fmt, ...);
 std::uintptr_t Exe();                                         // the exe's base, 0 = not a KH1 we know: do nothing
 bool Setting(const char* key, char* out, unsigned size);      // [kh1coop] key= in kh1coop.ini, false = not there
+void KeepSetting(const char* key, const char* value);          // what the player chose in the game, in kh1coop_player.ini
 bool Hook(const game::Function& f, void* detour, void** original);
 
 template <typename T>
@@ -37,15 +38,141 @@ bool LinkPartner(std::uint32_t nowMs, Pose* out);  // the other player's pose to
 const Pose* LinkNewest();                          // the last thing heard of them, not smoothed; null = not connected
 std::uint32_t LinkPeerAgeMs();
 bool LinkHost();
+void LinkUse(bool on);                              // off: nothing is sent or heard
+void LinkSend(const void* data, int len);  // signed, may get lost
+const LinkMeter& LinkQuality();
+bool LinkSteam();
+bool LinkSetUp();                          // the settings are complete and the connection could be opened
 const char* PeerName();   // also after they left
 
+// Puts `to` where the exe has a function of another DLL; returns the one before, null = it has none of that name.
+void* PatchImport(const char* dll, const char* name, std::uint16_t ordinal, void* to);
+void AchievementsInit();         // none are unlocked in co-op (kh1_steam.cpp)
+void DiagInit();                 // the F3 panel (kh1_diag.cpp)
+void DiagFrame(const Pose& mine, std::uint32_t nowMs);
+struct FoeCount { int here, copies; };
+FoeCount FightCount();
+
+bool BackgroundF6();    // its F6
 void BackgroundInit();  // test mode without window focus or real input (kh1_background.cpp); off in normal play
 
 bool PartnerInit();
 void PartnerFrame(const Pose* partner, const Pose& mine, std::uint32_t nowMs);  // null = nobody to show
 
+bool InScene();                  // a story scene is running, or a talk
+bool ChestOpens();               // our player is at a chest: the game takes the controls, as in a scene
+void GearFrame(const Pose& mine, std::uint32_t nowMs);  // Donald's and Goofy's gear is one set (kh1_gear.cpp)
+bool GearHeard(const void* data, int len);
+bool BladeInit();
+std::uint8_t BladeOurs();         // which Keyblade our player wears, from 1; 0 = none (kh1_blade.cpp)
+void BladeFrame(std::uint8_t theirs, std::uint32_t room, std::uint32_t nowMs);
+std::uintptr_t BladeTheirs();     // its mesh once it is loaded, 0 = the same as ours or not there
+bool Holds();                    // our player has the Keyblade out
+// A second character shown the same way, for kh1_summon.cpp: its files' and its record's places in our memory.
+struct Extra {
+    static constexpr std::uint32_t kExtraId = 0x00027FF1;
+    std::uintptr_t record = 0, model = 0, motions = 0, actor = 0, first = 0, second = 0;  // of a creature: its two bundles,
+    std::uintptr_t effects = 0, calling = 0;                                     // and the effects in the second and in the first
+};
+inline Extra g_extra;
+bool MakeReady(std::uintptr_t file, std::uint32_t size, bool motions);  // a file that just came in; false = not one we know
+std::uintptr_t SpawnShown(std::uint32_t id, std::uintptr_t record, std::uintptr_t model, const Pose& p);  // 0 = refused
+void MoveShown(std::uintptr_t actor, const Pose& p);
+void PlayShown(std::uintptr_t actor, std::uint16_t motion, float blend);
+std::uintptr_t PartnerActor();   // their character in this room, 0 = none
+void PartnerNumbers(const Pose& p);  // its battle numbers, to be hit by
+std::uintptr_t PartnerSpace();   // 0x4000 bytes the game can have handles of, 0 = none
+
+void FightInit(bool solo);      // one set of enemies for both (kh1_fight.cpp)
+void FightPlace(Pose* mine);
+void FightFrame(const Pose& mine, std::uint32_t nowMs);
+void FightLastHit(std::uintptr_t actor);  // one that nobody survives
+int EnemyHp();                              // 1 to 3 times: the host's choice
+void SetEnemyHp(int times);
+bool FightFollows();  // the other player's game runs the enemies here
+bool FightBoss();                           // a boss fight in our room
+void FightHeal(int hp);                    // the other player gets HP from us
+void FightMp(int mp);                      // or MP
+bool FightHeard(const void* data, int len);  // a packet that is no Pose; false = not ours
+
+bool FightTogether();                       // both players are in this room
+bool FightRuns();                           // our game runs its enemies
+void FightTell(std::uint32_t kind, const void* data, int size);  // surely, once: kDropped to kSceneGave
+
+// Who somebody is, for the other game: the sender's player and the other one, Donald and the others by who they are, enemies by id.
+constexpr std::uint32_t kNameMe = 1, kNameYou = 2, kNameSummoned = 3, kNameMates = 0x10;  // summoned: by the sender
+std::uint32_t FightName(std::uintptr_t actor);   // 0 = nobody both games know
+std::uint32_t FightWithEffects(std::uintptr_t data);  // the enemy whose file of effects that is
+std::uintptr_t FightNamed(std::uint32_t name);   // a name from the other game
+
+void CastInit();                // the other player's spells are seen (kh1_cast.cpp)
+void CastFrame(const Pose& mine, std::uint32_t nowMs);
+void CastHeard(const void* data);
+void LimitInit();               // ... and the blaze of their special attacks (kh1_limit.cpp)
+void LimitFrame(const Pose& mine, std::uint32_t nowMs);
+bool LimitHeard(const void* data, int len);
+void LimitDropCreature();
+void SummonInit();
+void SummonFrame(const Pose& mine, std::uint32_t nowMs);  // whom they have summoned (kh1_summon.cpp)
+bool SummonHeard(const void* data, int len);
+bool CastShows(std::uintptr_t actor);  // what this one does is a spell we have begun for the other game
+std::uint32_t CastStep(std::uintptr_t actor, std::uint32_t(__fastcall* step)(std::uintptr_t), std::uintptr_t task);
+bool CastBusy(std::uintptr_t actor);   // that script is running this moment: its motions are left out
+
+void DropsInit();               // drops and chests count for both (kh1_drops.cpp)
+void DropsFrame(const Pose& mine);
+void DropsHeard(std::uint32_t kind, const void* data);
+
+void ShopInit();                // buying something for the other player (kh1_shop.cpp)
+
+void ConfigInit();              // Enemy HP in the game's settings menu (kh1_config.cpp)
+
+void DownInit();                // knocked out instead of a Game Over (kh1_down.cpp)
+void DownFrame(const Pose& mine, std::uint32_t nowMs);
+bool Down();                    // we are
+void GiveHp(int hp);            // to our Sora, knocked out or not
+void GiveMp(int mp);
+
+constexpr std::uint32_t kLies = 0x43, kFloats = 0x140;  // motions: the game's own of somebody knocked out; ours
+void FloatFrame(const Pose& mine, std::uint32_t nowMs);  // gets the second one (kh1_float.cpp)
+bool HasMotion(std::uintptr_t actor, std::uint32_t motion);  // his set here has a clip for it
+bool CanFloat(std::uintptr_t actor, bool ours);         // it can be played now; ours: our player's Sora, not the other's
+
+void TargetInit();              // the other player in the PARTY list for Cure and items (kh1_target.cpp)
+bool ItemForAll();              // one for everybody is being used, them included
+
+void GaugeInit();               // the other player's HP beside the party's (kh1_gauge.cpp)
+void GaugeFrame();
+bool GaugeAlarm();              // it warns: their HP are low
+void FaceInit();                // the face in it (kh1_face.cpp)
+void OwnFace(Character who);    // each frame: our own player's
+void OwnName(Character mine);   // each frame: "Sora" in the menus
+void GiveFace(std::uintptr_t actor, Character who);  // each frame, to the other player's character
+
 void SaveInit(bool coop);  // the co-op save file instead of the player's own (kh1_save.cpp)
 void SaveFrame();
+bool SaveUse(bool coop);     // on the title screen: from now on these; false = the co-op ones can't be used
+
+struct Screen;
+bool CoopOn();             // false: LOAD or a single player game was picked, everything is as without us
+bool OverTheirs();         // the other player is at a Game Over
+bool OverLoading();        // the save list is open at a Game Over: the story in memory may be half another save's
+void StoryLoaded();        // our player loaded a save out of a Game Over: the game never leaves the room for that
+void StoryForget();        // co-op is off from now on: nothing of the other player's may still come
+void FightCopied();        // the game has copied the save: a room is entered
+void FightContinued();     // and Continue has put that copy back
+void FightForget();
+void DropsCopied();        // as FightCopied, FightContinued
+void DropsContinued();
+void DropsForget();
+void TitleInit();          // co-op on the title screen (kh1_title.cpp)
+void TitleFrame(std::uint32_t nowMs);
+bool TitleHeard(const void* data, int len);
+bool TitleScreen(Screen* s);  // it has something to show
+void OverInit();           // one Game Over for both (kh1_over.cpp)
+void OverFrame(const Pose& mine, std::uint32_t nowMs);
+bool OverHeard(const void* data, int len);
+bool OverScreen(Screen* s);
 
 void FrameWork();          // everything we do in a frame (kh1_main.cpp)
 
@@ -59,6 +186,16 @@ std::uint32_t TakeButtons();    // what was pressed since the last call
 void WatchFrame(std::uint32_t nowMs);  // the waiting message and the connection-lost screen (kh1_watch.cpp)
 std::uint32_t LoadHeldMs();            // how long the black screen has waited for the other player, 0 = it doesn't
 void GoToTitle();                      // now, or nothing if it can't be done yet: ask again
+
+void StoryInit(bool solo);
+void StoryPlace(Pose* mine);
+void StoryFrame(const Pose& mine, std::uint32_t nowMs);
+void StoryHeard(const void* data, int len);  // a packet that is no Pose
+std::uint32_t SceneHeldMs();                 // how long we have waited at a scene's end for the other player, 0 = we don't
+std::uint32_t ComingMs(const Pose* peer);    // at a load: they aren't here yet but will come; for how long to wait
+bool StillInScene(const Pose* peer);
+bool StoryAsks();                            // our save is further than the host's: the player has to agree (StoryAgree)
+void StoryAgree();
 
 void RoamInit(bool solo);
 void RoamPlace(Pose* mine, std::uint32_t nowMs);   // fills in flags and entrance

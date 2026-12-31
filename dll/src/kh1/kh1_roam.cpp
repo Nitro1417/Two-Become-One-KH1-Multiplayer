@@ -17,6 +17,7 @@ using namespace game;
 
 constexpr std::uint32_t kRefusalMs = 3000;  // an F6 refused in a scene or a load isn't news in the next room
 constexpr std::uint32_t kEventMs = 2000;   // a script holding the controls this long is a scene, not a door or a chest
+constexpr std::uint32_t kDownMs = 5000;    // who is down may be up again after that
 constexpr std::uint32_t kOfferMs = 60000;  // as in the KH2 mod
 constexpr int kLine = 32;
 constexpr std::int32_t kLongerFrames = 150;  // our messages stay for 4 s in all, a level-up 1.5
@@ -56,7 +57,7 @@ std::uint8_t EntranceOf(int room, std::uint32_t first) {
 std::uint64_t __fastcall HookLoadEnd() {
     if (!Now(kFading)) {
         const std::uint8_t world = static_cast<std::uint8_t>(Now(kWorld)), room = static_cast<std::uint8_t>(Now(kRoom));
-        g_holds = g_wait.Holds(LinkNewest(), LinkPeerAgeMs(), world, room, GetTickCount());
+        g_holds = g_wait.Holds(LinkNewest(), LinkPeerAgeMs(), world, room, GetTickCount(), ComingMs(LinkNewest()));
         if (g_holds) return 0;
     }
     const std::uint64_t done = g_loadEnd();
@@ -68,7 +69,10 @@ std::uint64_t __fastcall HookLoadEnd() {
 }
 
 // Null = we can go somewhere else now.
+constexpr float kSlow = 0.5f;
+
 const char* CantGo(const Pose& mine) {
+    if (Read<float>(Exe() + kSpeed) < kSlow) return "a boss is falling";
     if (Now(kLoading) || Now(kCountdown) || Now(kScriptState) & kScriptsStop) return "a room change is on its way";
     if (Now(kAppMode) != kModeRoom || !mine.field) return "not in the field";
     if (Now(kMenuOpen)) return "the menu is open";
@@ -88,6 +92,16 @@ const char* GoTo(const Place& to) {
         return nullptr;
     }
     if (to.entrance == kNoEntrance) return "that room has no entrance";
+    // The world's guest stays behind, as when leaving by gummi ship: with the wrong one along, scenes that expect their own
+    // crash the game (from Atlantica to Neverland's clock tower). The new world adds its own.
+    if (const auto characters = Read<std::uintptr_t>(Exe() + kCharacters)) {
+        for (int i = kPartySize - 1; i > 0; --i) {
+            const auto who = Read<std::uint8_t>(characters + kParty + i);
+            if (who <= kGoofy || who == 0xFF) continue;
+            Call<EnterFn>(kLeaveParty)(who);
+            Log("roam: guest %u stays in world %u", who, Now(kWorld));
+        }
+    }
     Write<std::uint32_t>(Exe() + kNextMode, kModeLand);
     Write<std::uint32_t>(Exe() + kNextWorld, to.world);
     Write<std::uint32_t>(Exe() + kNextEntrance, to.entrance);
@@ -118,7 +132,7 @@ bool F6Pressed() {
     static bool was = false;
     DWORD pid = 0;
     const bool down = (GetAsyncKeyState(VK_F6) & 0x8000) != 0;
-    const bool now = down && GetWindowThreadProcessId(GetForegroundWindow(), &pid) && pid == GetCurrentProcessId();
+    const bool now = (down && GetWindowThreadProcessId(GetForegroundWindow(), &pid) && pid == GetCurrentProcessId()) || BackgroundF6();
     const bool pressed = now && !was;
     was = now;
     return pressed;
@@ -242,6 +256,8 @@ void RoamPlace(Pose* p, std::uint32_t nowMs) {
 }
 
 void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
+    // A boss falls in slow motion, and his own script ends that. Who leaves before keeps it, and in it no room ever fades in.
+    if (Now(kLoading) && Read<float>(Exe() + kSpeed) < kSlow) Write<float>(Exe() + kSpeed, 1.0f), Log("roam: the slow motion ends with the room");
     static bool joined = false, atEvent = false, offer = false;
     static char name[21] = {};
     static std::uint32_t offerAt = 0;
@@ -257,6 +273,8 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
             if (nowMs - offerAt < kOfferMs && event && (peer->world != mine.world || peer->room != mine.room))
                 Notice(name, "is at a story event", "press F6 to join");
         }
+        static WentDown down;
+        if (down.Frame(peer, mine)) Notice(name, "is down", FightBoss() ? "heal them to get them up" : nullptr, nowMs + kDownMs);
     } else {
         if (joined) CameOrWent(name, false);
         joined = atEvent = offer = false;

@@ -8,9 +8,10 @@
 namespace kh1coop {
 
 struct Screen {
-    enum Kind { kNone, kWait, kLost } kind = kNone;
-    int selected = 0;  // kLost: 0 Continue Alone, 1 Title Screen
-    wchar_t title[80] = {}, line[80] = {};
+    enum Kind { kNone, kWait, kAsk } kind = kNone;
+    int selected = 0;  // kAsk: which of the two
+    bool low = false;  // near the bottom, clear of a menu in the middle
+    wchar_t title[80] = {}, line[80] = {}, items[2][40] = {};
 };
 
 void ScreenInit();
@@ -31,13 +32,13 @@ inline void ScreenText(HDC dc, const wchar_t* text, RECT r, int height, int weig
 }
 
 // Its size for a game picture this high.
-inline int ScreenHeight(Screen::Kind kind, int game) { return (std::max)(kind == Screen::kLost ? 200 : 80, game / (kind == Screen::kLost ? 3 : 8)); }
+inline int ScreenHeight(Screen::Kind kind, int game) { return (std::max)(kind == Screen::kAsk ? 200 : 80, game / (kind == Screen::kAsk ? 3 : 8)); }
 
 inline void ScreenDraw(HDC dc, int w, int h, const Screen& s, unsigned long long ms) {
-    const bool lost = s.kind == Screen::kLost;
-    const int u = lost ? h * 3 / 8 : h;  // the same letters in both
+    const bool ask = s.kind == Screen::kAsk;
+    const int u = ask ? h * 3 / 8 : h;  // the same letters in both
     RECT all {0, 0, w, h};
-    HBRUSH back = CreateSolidBrush(lost ? RGB(14, 18, 44) : RGB(0, 0, 0));
+    HBRUSH back = CreateSolidBrush(ask ? RGB(14, 18, 44) : RGB(0, 0, 0));
     FillRect(dc, &all, back);
     DeleteObject(back);
     SetBkMode(dc, TRANSPARENT);
@@ -53,8 +54,7 @@ inline void ScreenDraw(HDC dc, int w, int h, const Screen& s, unsigned long long
         DeleteObject(b);
     }
     ScreenText(dc, s.line, {0, u * 74 / 100, w, u}, u * 17 / 100, FW_NORMAL, RGB(150, 155, 170));
-    static constexpr const wchar_t* kItems[] = {L"Continue Alone", L"Title Screen"};
-    for (int i = 0; lost && i < 2; ++i) {
+    for (int i = 0; ask && i < 2; ++i) {
         RECT r {w / 4, h * (46 + i * 25) / 100, w * 3 / 4, h * (66 + i * 25) / 100};
         const bool on = i == s.selected;
         HBRUSH b = CreateSolidBrush(on ? RGB(236, 196, 88) : RGB(38, 44, 84));
@@ -62,7 +62,7 @@ inline void ScreenDraw(HDC dc, int w, int h, const Screen& s, unsigned long long
         RoundRect(dc, r.left, r.top, r.right, r.bottom, h / 12, h / 12);
         SelectObject(dc, old);
         DeleteObject(b);
-        ScreenText(dc, kItems[i], r, u * 20 / 100, FW_SEMIBOLD, on ? RGB(20, 20, 30) : RGB(205, 210, 225));
+        ScreenText(dc, s.items[i], r, u * 20 / 100, FW_SEMIBOLD, on ? RGB(20, 20, 30) : RGB(205, 210, 225));
     }
     SelectObject(dc, pen);
 }

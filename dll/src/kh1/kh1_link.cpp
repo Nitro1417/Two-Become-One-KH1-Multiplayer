@@ -21,7 +21,7 @@ constexpr std::uint16_t kHelloVersion = 0x1000 + kVersion;  // never a KH2 game'
 constexpr int kDefaultPort = 27701;
 constexpr std::uint32_t kGoneMs = 5000;  // this long without a word: the other player is taken off the screen
 
-bool g_steam = false, g_on = false, g_connected = false;
+bool g_steam = false, g_on = false, g_off = false, g_connected = false;
 SOCKET g_socket = INVALID_SOCKET;
 sockaddr_in g_peer {};
 bool g_havePeer = false;
@@ -29,6 +29,7 @@ key::Session g_session;
 std::uint32_t g_helloAt = 0, g_heardAt = 0;
 bool g_heard = false;
 PoseBuffer g_poses;
+LinkMeter g_meter;
 char g_name[21] = "the other player";
 bool g_host = true;
 std::uint32_t g_told = 0;  // problems already logged, a bit each
@@ -64,7 +65,9 @@ void OnHello(const key::Hello& h, const sockaddr_in& from) {
 }
 
 void OnPose(const char* data, int len, std::uint32_t nowMs) {
+    if (g_off) return;
     Pose p;
+    if (len >= 4 && std::memcmp(data, &kPoseMagic, 4) != 0) return void(TitleHeard(data, len) || OverHeard(data, len) || FightHeard(data, len) || LimitHeard(data, len) || SummonHeard(data, len) || GearHeard(data, len) || (StoryHeard(data, len), true));
     if (len != sizeof(p)) {
         return Once(0, "the other game has another version of the mod (or is KH2): update both");
     }
@@ -73,6 +76,7 @@ void OnPose(const char* data, int len, std::uint32_t nowMs) {
     for (char* c = p.name; *c; ++c)
         if (*c < 32 || *c > 126) *c = '?';
     if (!Valid(p)) return Once(3, "a packet that makes no sense was left out");
+    g_meter.Heard(p, nowMs);
     if (!g_poses.Push(p, nowMs)) return;
     static constexpr const char* kNames[] = {"Sora", "Riku", "Kairi"};
     g_heardAt = nowMs;
@@ -140,6 +144,9 @@ bool OpenSocket(bool host) {
 
 bool LinkHost() { return g_host; }
 const char* PeerName() { return g_name; }
+const LinkMeter& LinkQuality() { return g_meter; }
+bool LinkSteam() { return g_steam; }
+bool LinkSetUp() { return g_on; }
 
 void LinkInit(Character mine, bool host) {
     g_host = host;
@@ -159,24 +166,39 @@ void LinkInit(Character mine, bool host) {
 
 void LinkFrame(const Pose& mine, std::uint32_t nowMs) {
     if (!g_on) return;
-    if (g_steam) kh2coop::SteamLinkFrame(true);
+    if (g_steam) kh2coop::SteamLinkFrame(!g_off);
     Receive(nowMs);
+    if (g_off) return;
     if (g_connected && LinkPeerAgeMs() > kGoneMs) {
         g_connected = false;
-        g_poses.Clear();
+        g_poses.Clear(), g_meter.Clear();
         Log("link: connection lost: waiting for the other player");
     }
-    if (g_steam) return kh2coop::SteamLinkSend(&mine, sizeof(mine));
-    if (g_havePeer && !g_connected && nowMs - g_helloAt >= 500) {
+    if (!g_steam && g_havePeer && !g_connected && nowMs - g_helloAt >= 500) {
         const key::Hello h = g_session.Say(kHelloVersion, 0);
         SendTo(&h, sizeof(h), g_peer);
         g_helloAt = nowMs;
     }
-    if (g_havePeer && g_session.Ready()) {
-        char buf[sizeof(Pose) + key::kTrailer];
-        std::memcpy(buf, &mine, sizeof(mine));
-        SendTo(buf, g_session.Seal(buf, sizeof(mine)), g_peer);
-    }
+    Pose p = mine;
+    g_meter.Say(&p, nowMs), g_meter.Frame(nowMs);
+    LinkSend(&p, sizeof(p));
+}
+
+void LinkUse(bool on) {
+    g_off = !on;
+    if (on || !g_on) return;
+    g_connected = g_heard = false;
+    g_poses.Clear(), g_meter.Clear();
+    Log("link: off for a single player game");
+}
+
+void LinkSend(const void* data, int len) {
+    char buf[1200 + key::kTrailer];
+    if (!g_on || g_off || len > 1200) return;
+    if (g_steam) return void(kh2coop::SteamLinkSend(data, len));
+    if (!g_havePeer || !g_session.Ready()) return;
+    std::memcpy(buf, data, len);
+    SendTo(buf, g_session.Seal(buf, len), g_peer);
 }
 
 bool LinkPartner(std::uint32_t nowMs, Pose* out) { return g_connected && g_poses.At(nowMs, out); }

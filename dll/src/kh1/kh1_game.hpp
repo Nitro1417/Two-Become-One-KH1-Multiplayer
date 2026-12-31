@@ -37,7 +37,7 @@ constexpr std::uint32_t kModeRoom = 5, kModeLand = 10;
 
 // The boxes at the side that say who levelled up: five for Sora first, then the others'.
 constexpr std::uintptr_t kCharacters = 0x2868BA0;  // pointer; at +0x48E who is in the party, a byte each, 0 = Sora
-constexpr int kParty = 0x48E;
+constexpr int kParty = 0x48E, kPartySize = 4, kGoofy = 2;  // the last one waits outside; above Goofy: a world's guest (6 Ariel, 7 Jack, 8 Peter Pan), 0xFF nobody
 constexpr std::uintptr_t kBoxes = 0x283B390;
 constexpr int kBoxSize = 0xBA0, kBoxCount = 5;  // u32 at +0: 0 = free
 constexpr int kBoxAge = 0x0C;                   // i32, frames it has stood open: it closes after 90
@@ -61,6 +61,8 @@ constexpr int kYaw = 0x3C;         // float
 constexpr int kDrawPos = 0x50;     // the position the last frame was drawn at
 constexpr int kCharacter = 0x130;  // u32: handle of who it is
 constexpr int kYawWanted = 0x150;  // float
+constexpr int kDoes = 0x70;         // u32: what an actor is busy with
+constexpr std::uint32_t kDies = 4;
 constexpr int kMotion = 0x164;     // u32: the slot playing (low 16 bits)
 constexpr int kMotionTime = 0x16C; // float
 constexpr int kMotionQueue = 0x17C; // the motions to come, the next one first
@@ -68,7 +70,17 @@ constexpr int kStatus = 0x374;     // bit 0 = in use, bit 1 = on its way out, kB
 constexpr std::uint32_t kBattleBit = 0x40000;  // an attack sets it, the game clears it on Sora a while after the fight
 constexpr int kMotionTables = 0x1D0;           // of an actor: what kVariant gets
 constexpr int kMotionPlayed = 0x168;           // u32: which of the file's motions the slot came down to
+// Keyblades (kh1_blade.cpp). An item's record says which of Sora's weapons it is, from 1.
+constexpr std::uintptr_t kItems = 0x2D22D38;    // pointer; item 1 first
+constexpr int kItemSize = 20, kItemWeapon = 6;  // i16
+constexpr int kWeaponWorn = 0x36;               // of kCharacters, u8: the item Sora wears (0x74 bytes a character)
+constexpr std::uintptr_t kBladeNames = 0x2D22D40 + 0x94F8;  // his weapons' files without ".wpn"
+constexpr int kBladeNameSize = 0x58, kKeyblades = 22;
+constexpr int kCharacterSize = 0x74, kWornSlots = 0x1C, kItemKind = 2;  // how many accessories, then those; u8: 1 = accessory, 2 + who = their weapon
+constexpr int kLoadTo = 0x658;                  // of a load: where the file went
 constexpr int kHeld = 0x14C;                   // u32: handle; none, or bit 0x4000 of the actor's first field = plain hands
+constexpr int kMoveState = 0x70;  // u32: 2 he falls until he finds a floor (so a new one, too), 8 he hovers: flying and swimming
+constexpr std::uint32_t kInFlight = 8;
 constexpr int kVelocity = 0x3C0;   // float x, y, z and three more
 
 // A skeleton, 0x200 bytes (built at exe+0x1D5B10): what the draw function reads of it. The model file's part "MOBJ" (found
@@ -103,10 +115,15 @@ constexpr Function kFixModelB {0x2B6E00, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x
 constexpr Function kFixMotion {0x286110, {0x40, 0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xF1, 0x48, 0x63, 0x49}, "fix motion"};
 constexpr Function kFromHandle {0x38ADC0, {0x85, 0xC9, 0x75, 0x03, 0x33, 0xC0, 0xC3, 0xE9, 0x74, 0x01, 0x00, 0x00}, "from handle"};
 // (skeleton, view, how, actor): copies the skeleton's matrices and puts its model in line to be drawn. Every character's.
+constexpr Function kWearWeapon {0x286720, {0x48, 0x89, 0x5C, 0x24, 0x18, 0x55, 0x56, 0x41, 0x56, 0x48, 0x83, 0xEC}, "wear a weapon"};  // (item, void() once it is in the hand); only for somebody in the room
+constexpr Function kRefreshNumbers {0x2A5AE0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B}, "numbers by what is worn"};
+constexpr Function kBladeTextures {0x287360, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}, "a weapon's textures"};
+constexpr Function kMeshTextures {0x1D6B30, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x41}, "a mesh's textures"};
 constexpr Function kDraw {0x1D4070, {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41}, "draw"};
 constexpr Function kPackageOf {0xE2B20, {0x4C, 0x8B, 0x1D, 0xF9, 0x84, 0x0C, 0x02, 0x4C, 0x8B, 0xD1, 0x4D, 0x8B}, "package of a file"};
 
 constexpr Function kEnter {0x17D530, {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0xD5, 0x09, 0x1B, 0x02, 0x48}, "enter a room"};   // (entrance): what doors call
+constexpr Function kLeaveParty {0x2856B0, {0x4C, 0x8B, 0x0D, 0xE9, 0x34, 0x5E, 0x02, 0x45, 0x33, 0xC0, 0x41, 0x8B}, "leave the party"};   // (who): the others move up
 constexpr Function kLoadEnd {0x192520, {0x48, 0x83, 0xEC, 0x78, 0x48, 0x8B, 0x05, 0x5D, 0x25, 0x3C, 0x00, 0x48}, "end of a load"}; // a task: 0 = call again next frame
 constexpr Function kShowBox {0x272540, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "message box"};   // (Sora, line, line)
 
@@ -135,6 +152,148 @@ constexpr Function kPauseLoop {0x17F590, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x
 constexpr Function kReadPad {0x18C790, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x21}, "read the pad"};
 constexpr std::uint32_t kModeStart = 0;           // kNextMode: everything new, then the title screen
 
+// Story scenes. A room's script file holds one program for the room and one for each scene in it, by number; exe+0x1A38A0
+// starts one, exe+0x1A2320 runs what is started, a frame. While a scene's program runs the room's own stands still.
+constexpr std::uintptr_t kEventNumber = 0x2382524;  // u32: the scene's program, 0 = none
+constexpr std::uintptr_t kEventLoading = 0x2382528; // i32: the program of a scene the room starts with
+constexpr std::uintptr_t kScriptMore = 0x2382594;   // u32; bit 0 = this can be skipped
+constexpr std::uintptr_t kSkipWanted = 0x232DF89;   // u8: PAUSE's "skip" was chosen; the script step takes it
+constexpr std::uintptr_t kRoomSet = 0x233FE90;      // u32: which of the room's versions
+// The scripts' own variables that are saved: 0..0x8FF, then 0xB00..0xC7F at +0x900 (how far each world's story is), and in the
+// second block 0xD40.. (what stands and lies where, Trinity Marks, the world map).
+// All that is saved, and the game's copy of it from when the room was entered, which Continue puts back (exe+0x2CF3C0).
+constexpr std::uintptr_t kSaved = 0x2DE9360, kSavedCopy = 0x2DFFF60;
+constexpr int kSavedSize = 0x16C00;
+constexpr std::uintptr_t kMoney = 0x2E1F4D8;       // pointer; at +0x1C munny, u32
+constexpr std::uintptr_t kStoryA = 0x2DE9F60, kStoryB = 0x2DEAF60;
+constexpr int kStoryASize = 0xA80, kStoryBSize = 0x400;
+constexpr std::uintptr_t kSpeed = 0x233FBE4;         // float: how fast the game goes, 1 = as ever. A beaten boss's script sets 0.1
+constexpr std::uintptr_t kRoomSets = 0x2DEB3CC;     // u8 per room of every world: its version
+constexpr int kRoomSetsSize = 0xEC;
+constexpr std::uint32_t kDive = 0;                  // world: Dive to the Heart
+constexpr std::uintptr_t kEventStarter = 0x238252C;  // u32: who or what the scene was started at; its script asks
+constexpr std::uint32_t kStartedAt = 0x40;           // of kScriptMore: that is so
+constexpr std::uintptr_t kRoomScript = 0x2382530;   // pointer: what kStartEvent wants first
+constexpr std::uintptr_t kEventThread = 0x23902D0;  // a scene's first thread; it ends the scene
+constexpr int kThreadFlags = 0x33C;
+constexpr std::uint32_t kThreadOver = 8;
+constexpr Function kRunScripts {0x1A2320, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "scripts, a frame"};
+constexpr Function kStartEvent {0x1A38A0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "start a scene"};
+constexpr Function kTrigger {0x1A1A10, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x56, 0x48}, "talk to something"};
+constexpr Function kGiveControls {0x1A7660, {0x48, 0x83, 0xEC, 0x48, 0x48, 0x8B, 0x05, 0x1D, 0xD4, 0x3A, 0x00, 0x48}, "script: controls back"};
+constexpr std::uintptr_t kStateFlags = 0x2867364;  // u32
+constexpr std::uint64_t kOpWait = 4;               // a script instruction's answer: the same one again next frame
+constexpr Function kSetOf {0x17C680, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x7C, 0x24, 0x10, 0x45, 0x33}, "version of a room"};
+
+// The HP gauges with the faces: five blocks, each drawn when its switch is on. 0 Sora, 1 and 2 the party, 3 a boss or the like,
+// 4 a second one of Sora's kind, next to never used. The first field says how it is drawn, the actor whom it is about.
+constexpr std::uintptr_t kGaugeOn = 0x28119E0, kGauges = 0x2811A00;
+constexpr int kGaugeSize = 0xDF0, kGaugeActor = 0x08, kGaugeShown = 0xA98, kGaugeMp = 0xA60, kGaugeAlarm = 0xAA4;
+constexpr Function kGaugePlace {0x26D990, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B, 0x05, 0xEB, 0x70, 0x2E}, "where a gauge is"};
+constexpr Function kGaugeFor {0x26E630, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}, "gauge for somebody"};
+
+// Fights. Whatever hits anybody is put in line at them as a hit record, which their own step takes out again; an enemy's step
+// (exe+0x2B7260) is all it does by itself: its hits, its script (the brain) and where it turns.
+constexpr int kNumbers = 0x6C;                       // of an actor, u32: handle of its battle numbers
+constexpr int kNumHp = 0x3C, kNumMaxHp = 0x40, kNumMp = 0x44, kNumMaxMp = 0x48, kNumDefence = 0x50, kNumSaved = 0xC8;  // i32s; pointer: the saved copy, party only
+constexpr int kNumbersSize = 0x100;
+constexpr std::uintptr_t kNoNumbers = 0x2D5CB10, kSoraNumbers = 0x2D5CC10;  // everybody who has none shares the first
+constexpr std::uint32_t kTeamBits = 0x60, kTeamParty = 0x20, kTeamFoe = 0x40;  // of kStatus: enemies aim at any other team
+constexpr int kDrawHeld = 0x18;                      // of what kDraw is told, pointer: what he holds, drawn with his own joints
+constexpr int kAtlantica = 9, kHalloweenTown = 10;   // kWorld where Sora has another body
+constexpr int kFace = 0x140;                         // of an actor, handle: the picture in its gauge, from its model's file
+constexpr int kFaceTexture = 0x08, kFacePixels = 0x410;  // of that picture: handle of its texture; width and height come first
+constexpr std::uint32_t kFaceMark = 0x133294A;
+constexpr int kTexMark = 0x10, kTexName = 0x14, kTexNameSize = 0x40, kTexPicture = 0x68, kTexOnCard = 0x70, kTexSource = 0x80, kTexWide = 0x94,
+              kTexHigh = 0x96, kTexState = 0xB0, kTexSize = 0xC8;  // of a texture: +8 the next one, a DDS file in memory, the card's
+constexpr std::uint32_t kTexMarkIs = 0x2F02EB5;
+constexpr Function kDrawFace {0x27F470, {0x40, 0x55, 0x56, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x60, 0x8B, 0x89, 0x40}, "draw a face"};  // (actor, frame, where, alpha)
+constexpr Function kUpload {0xF9DB0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0x62, 0x3A}, "texture to the card"};
+constexpr int kLastHitBy = 0x7C;                     // u32: handle
+constexpr int kHitDamage = 0x08, kHitType = 0x0C, kHitFrom = 0x04, kHitWay = 0x10, kHitAttack = 0x2C;  // i32, u32, handle, float x y z 1, handle
+constexpr std::uint32_t kHitIgnored = 0x20;          // of a hit's flags, its first field
+constexpr std::uint32_t kHitKind = 0x3C0, kHitCures = 0xB << 6;  // of a hit's type, which an attack has as well
+constexpr std::uint32_t kHitWaits = 0xF800;          // of a hit's type: how many frames later it counts
+constexpr int kAttackBy = 0x34, kAttackType = 0x30, kAttackSize = 0x80;  // of a running attack: handle; of what it was made from
+// Knocked out: Donald's and Goofy's way, which works for anybody of the party. Their own hits (kPartyHits) start it, count the
+// time and let them get up; HP from anywhere does too. Sora at 0 HP is a Game Over instead, unless the game's own switch is on.
+constexpr int kAilments = 0x88;                      // of an actor, u32
+constexpr std::uint32_t kWind = 8, kFalling = 0x10, kKnockedOut = 0x20;  // kWind: Aero
+constexpr int kOutFor = 0x3E4;                       // float: frames until they get up
+constexpr std::uintptr_t kRules = 0x2D22D30;         // pointer to the numbers fights go by
+constexpr int kRuleOutFor = 0x7C;                    // a byte for each character: seconds knocked out; Sora's is 0
+constexpr int kNotMine = 0x444;                      // u32, bit 0: the player's pad doesn't move him
+constexpr std::uintptr_t kNeverDies = 0x232DD38;     // u32, off
+constexpr std::uintptr_t kInBattle = 0x2867364;      // u32, bit 0
+constexpr Function kFoeOver {0x2BC7A0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x05, 0xD3, 0xAA, 0xA7}, "a boss's Game Over"};  // (what killed him): of an enemy's script
+constexpr Function kPartyHits {0x29BBD0, {0x48, 0x8B, 0xC4, 0x55, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48}, "hits on the party"};
+constexpr Function kGetUp {0x29B960, {0x40, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x81, 0x88, 0x00, 0x00, 0x00}, "get up at once"};
+constexpr Function kPartyStep {0x2A3300, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48}, "one of the party, a frame"};
+constexpr Function kChangeHp {0x2A4920, {0x48, 0x89, 0x74, 0x24, 0x10, 0x48, 0x89, 0x7C, 0x24, 0x18, 0x41, 0x56}, "change HP"};
+constexpr std::uintptr_t kHealedByCure = 0x2BF026, kHealedByItem = 0x2CD625;  // where it is called from; orbs and scripts: elsewhere
+constexpr Function kItemHeals {0x2CD5E0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}, "item heals"};  // (who, HP): does nothing to somebody with full HP
+constexpr Function kWho {0x291D30, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "who that is"};         // actor of such a `who`
+constexpr Function kChangeMp {0x2A4A00, {0x48, 0x89, 0x74, 0x24, 0x10, 0x48, 0x89, 0x7C, 0x24, 0x18, 0x41, 0x56}, "change MP"};
+constexpr Function kUseItem {0x2CD780, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "use an item on somebody"};  // (item, who): bits of what it did
+constexpr Function kItem {0x28F970, {0x8D, 0x41, 0xFF, 0x48, 0x63, 0xC8, 0x48, 0x8B, 0x05, 0xBB, 0x33, 0xA9}, "an item"};
+constexpr int kItemFlags = 4;                        // of an item, u16
+constexpr std::uint16_t kItemForAll = 1;             // a Mega-Potion
+// The command menu's PARTY list: how many, a command each (its name, nothing else) and an actor each; there is room for four.
+constexpr std::uintptr_t kPartyMenu = 0x5289E0, kPartyMenuWho = 0x2D53A60;
+constexpr int kMenuRow = 0x0C, kMenuCount = 0x10, kMenuCommands = 0x14;
+constexpr int kFirstName = 0x38, kFirstNameText = 0x127;  // the command and the text that are Sora's name; the nine others follow
+// The menus' own words: one block of a file. +0 "Message v", +0x1C u32 the size of the letters; a u16 a text (from 1) says where in them.
+constexpr std::uintptr_t kMenuWords = 0x2E1AC60, kMenuWordsEnd = 0x2E1F460;  // the end of the room it has
+constexpr std::uintptr_t kMenuWordsAt = 0x2E1F468, kWordLetters = 0x2E1F460;  // u64: the numbers, the letters
+constexpr int kSoraWord = 0x10;                      // "Sora" alone: the labels read it without asking kConfigText
+constexpr std::uintptr_t kTexts = 0x2D22F98;         // u32 handles
+constexpr Function kFillMenu {0x294220, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x57, 0x41}, "fill the command menu"};
+constexpr Function kDrawCommand {0x27A920, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}, "draw a command's name"};
+constexpr std::uint32_t kTakenBit = 0x10000000;      // of kStatus: one of the party a boss has taken out of the fight (the Phantom's curse)
+constexpr Function kTakeOut {0x2BB310, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x09, 0xE8, 0xA3, 0xFA, 0x0C}, "out of the fight"};  // (handle of the one): of an enemy's script
+constexpr std::uint32_t kBeatenBit = 0x80000;         // of kStatus: its script has called it beaten. A boss may have 1 HP left then
+constexpr int kFirstFoe = 300, kLastFoe = 599;       // a record's kRecChar
+constexpr std::uintptr_t kAreaSpawn = 0x2AACD0;      // puts out the enemies of the areas Sora is in, up to +0x400
+constexpr Function kTellRoom {0x1A4B00, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "an enemy tells the room"};
+constexpr Function kFoeStep {0x2B7260, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}, "an enemy, a frame"};
+// What anybody is doing right now (an attack, a leap) is a script of its own beside the brain: a task that keeps whose it is
+// at +0x18 (handle), whom it is for at +0x1C (handle) and the script at +0x38. It returns 4 when it is over.
+constexpr Function kCast {0x28F140, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}, "cast a spell"};  // (actor, 0 Fire to 6 Aero, target): 0 = its file isn't loaded
+constexpr Function kMove {0x28F0A0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "an enemy begins something"};  // (actor, which of its scripts, target, two more)
+constexpr std::uint32_t kSummoned = 7;               // the upper half of an actor's id: Genie, Simba...
+constexpr int kMoves = 0x13C;                        // of an actor: handle of its scripts, a count and as many offsets
+constexpr int kFighter = 0x148, kFighterSize = 0x190;  // of an actor: handle of what only the party has
+constexpr Function kEffectOn {0x2ADC20, {0x48, 0x89, 0x6C, 0x24, 0x18, 0x57, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83}, "effect on somebody"};  // (effects, which, actor, how, from): 0 = none
+constexpr std::uintptr_t kSpellFiles = 0x2D22B80, kSizes = 0x528780;  // 0x38 bytes a spell: +0 its level, 0 = not loaded; a float a character
+constexpr int kSpellFile = 0x38, kSpellData = 8, kSpellEffects = 8;   // +8 pointer to the file, in it at +8 where its effects start
+constexpr Function kEffectMake {0x2AE5B0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x85, 0xC9, 0x0F, 0x84, 0x88}, "an effect begins"};  // (effects, which, order)
+constexpr Function kEffectHeld {0x2AE290, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}, "an effect on a joint"};  // (actor, effects, which + 0x800, 0x1000)
+constexpr int kEffects = 0x68;                      // of an actor or a thing: handle of its own effects
+constexpr Function kEffectBy {0x2AE160, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}, "an effect of one's own"};  // (actor, which and flags)
+constexpr Function kActorsStep {0x298940, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x63}, "everybody's step"};
+constexpr Function kEffectGone {0x1E09F0, {0xE9, 0x7B, 0xBA, 0x00, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC}, "an effect is taken away"};
+constexpr int kEffectOrder = 20000, kEffectState = 0x14, kEffectBorn = 0x30;  // &3: it is there; a number that counts on. At 0: handle of place, turn, size, colour
+constexpr std::uintptr_t kLimitFile = 0x299C230;     // pointer to xl_limit.dat: the special attacks' effects, loaded with every room
+// (package): a creature's first bundle has got its HD pictures. It sets kSummonStep, whoever loaded that bundle.
+constexpr Function kSummonPictures {0x28A540, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x99, 0x58, 0x06, 0x00}, "summon pictures"};
+constexpr int kPackageAt = 0x658;                      // of a package: the file it belongs to
+constexpr std::uintptr_t kSummonStep = 0x298C8F4;      // u32: how far our own summon has loaded, 4 = all there
+constexpr std::uintptr_t kSummonFirst = 0x298C8F8;     // ... and to the first
+constexpr std::uintptr_t kSummonBundle = 0x298C900;  // pointer to the second bundle of the creature we summoned last
+constexpr int kSummonEffects = 0x0C, kSummonCalling = 0x14, kEffectBehind = -10000;  // in it: where its effects start; an effect's order when it is drawn first
+constexpr int kLimitPacks = 8;                       // in it: where the effects of each of the five start
+constexpr int kEffectSize = 8, kEffectEnds = 0x10;                    // of an effect, handles: its size x y z; a byte, 1 = it fades away
+constexpr int kActionOf = 0x18, kActionFor = 0x1C, kActionScript = 0x38;
+constexpr Function kActionStep {0x28F6D0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0x8B, 0x49, 0x18}, "an action, a frame"};
+constexpr Function kFreeScript {0x2BD390, {0x48, 0x83, 0xEC, 0x28, 0x8B, 0x01, 0xA8, 0x04, 0x74, 0x0A, 0x83, 0xE0}, "free a script"};  // void(script)
+constexpr Function kMakeHit {0x2BF330, {0x40, 0x55, 0x57, 0x48, 0x83, 0xEC, 0x48, 0x48, 0x8B, 0xF9, 0x48, 0x8B}, "an attack hits"};
+constexpr Function kNewHit {0x2BF060, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8D, 0x1D, 0xA3, 0x6D, 0xB2}, "new hit"};
+constexpr Function kNextHit {0x2BF160, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B}, "next hit"};
+constexpr Function kAreasOf {0x2A9960, {0x40, 0x53, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05}, "areas somebody is in"};
+constexpr Function kCanBeHit {0x292070, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B}, "can be hit"};
+constexpr Function kExpOf {0x2A4F40, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x60, 0x48, 0x8B, 0x05, 0x3B, 0xFB, 0x2A}, "EXP for an enemy"};
+constexpr Function kExpAt {0x2A5040, {0x48, 0x89, 0x5C, 0x24, 0x18, 0x57, 0x48, 0x83, 0xEC, 0x50, 0x48, 0x8B}, "EXP at a place"};
+
 // A room's placement record, 0x78 bytes. The base is the scripted Kairi of the Secret Place (di03.ard): kind 2, no AI
 // and no battle numbers, so nothing fights with it and no battle starts.
 constexpr int kRecordSize = 0x78;
@@ -144,5 +303,123 @@ constexpr int kRecPos = 0x1C;      // float x, y, z, yaw
 constexpr int kRecChar = 0x4C;     // u16; 200 = "someone in a scene"
 constexpr int kRecSlot = 0x55, kRecSlots = 0x56, kRecGroup = 0x58, kRecWeight = 0x59;
 constexpr int kRecModelName = 0x60, kRecMotionName = 0x64;
+
+// What lies on the floor (kh1_drops.cpp): a pool of orbs, their places in a list beside it, and up to eight item boxes.
+constexpr std::uintptr_t kOrbs = 0x2D60FD0, kOrbPlaces = 0x2432140, kOrbTable = 0x528BE0;  // of the table, 20 bytes a type: i32 +16 its munny
+constexpr int kOrbCount = 256, kOrbSize = 0x40;
+constexpr int kOrbType = 0x1C, kOrbState = 0x1E, kOrbTime = 0x20, kOrbTaker = 0x28, kOrbWay = 0x30;  // u16; u8, 0 = lies there, 2 = flies to its taker, 3 = goes out, 5 = not up yet
+constexpr std::uintptr_t kOrbRate = 0x2D60FA4, kItemRate = 0x2D60FA8, kNoDrops = 0x2D60FAC;  // float, float, u32
+constexpr std::uintptr_t kItemBoxes = 0x2DE8E20, kItemBoxNext = 0x2DE8E10;  // the next one's kItemBoxAge
+constexpr int kBoxesCount = 8, kItemBoxSize = 0x50;
+constexpr int kItemBoxActor = 0x08, kItemBoxItem = 0x10, kItemBoxTime = 0x14, kItemBoxWay = 0x20, kItemBoxAge = 0x38;  // +0: 0 and 1 lies there, 2 flies to Sora
+constexpr int kHeldBy = 0x144;                       // of an actor, handle: its item box and other extras
+constexpr int kOrbSound = 24, kBoxSound = 0x1B;
+constexpr int kGaveToBag = 0xC, kGaveNothing = 0xFF;
+// The chest opened last: its number, what kind of thing (ChestKind) and which.
+constexpr std::uintptr_t kChestKind = 0x2DB7B30, kChestWhat = 0x2DB7B34, kRewards = 0x2D36D58;  // pointer to u16s
+constexpr int kRecDrops = 0x48, kRecKind = 0x54, kKindChest = 8;  // of a placement record: i16 (a chest's number), i8
+constexpr Function kDropFromList {0x2ABC40, {0x48, 0x8B, 0xC4, 0x48, 0x89, 0x48, 0x08, 0x41, 0x54, 0x41, 0x55, 0x41}, "drop from a list"};  // (list, place, how): an enemy's script
+constexpr Function kDropFromRow {0x2AB940, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55}, "drop from the table"};  // (row, place): pots, rooms' scripts
+constexpr Function kTakeOrb {0x2AC080, {0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x18, 0x55, 0x56, 0x57, 0x41, 0x56}, "take an orb"};  // (orb, its place): who has taken it, 0 = nobody is near
+constexpr Function kTakeBox {0x2C08D0, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x48, 0x89}, "take an item box"};  // (its actor): 1 = taken
+constexpr Function kFoundInThing {0x2C00C0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0xD9, 0xE8, 0x93, 0x4D, 0xFC}, "item out of a thing"};  // (item, whose)
+constexpr Function kOpenChest {0x2B58E0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "open a chest"};  // (Sora, chest)
+constexpr Function kChestIsOpen {0x2850F0, {0x48, 0x63, 0xD1, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x0F, 0xB6, 0xCA, 0x48}, "is a chest open"};
+constexpr Function kChestSetOpen {0x285800, {0x48, 0x8B, 0x05, 0x99, 0x33, 0x5E, 0x02, 0x41, 0xB9, 0x01, 0x00, 0x00}, "mark a chest"};  // (chest, open)
+constexpr Function kGiveItem {0x284E60, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}, "give an item"};  // (item, whose pockets first; kGaveToBag = the bag): kGave...
+constexpr Function kGiveGummi {0x20D3F0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x63}, "give a gummi block"};
+constexpr Function kGiveAbility {0x284E10, {0x4C, 0x8B, 0x05, 0x89, 0x3D, 0x5E, 0x02, 0x44, 0x8B, 0xC9, 0x83, 0xFA}, "give an ability"};  // (ability, whose)
+constexpr Function kAddMunny {0x2E7E10, {0x48, 0x83, 0xEC, 0x28, 0xF7, 0x05, 0x0A, 0x30, 0xEC, 0x01, 0x00, 0x10}, "add munny"};  // up to 99999
+constexpr Function kMunnyCounter {0x271B50, {0x40, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x3D, 0xA3, 0x96, 0x5C, 0x02}, "munny counter"};  // (Sora, how much)
+constexpr Function kFoundLine {0x273410, {0x48, 0x83, 0xEC, 0x18, 0x48, 0x63, 0x05, 0x4D, 0xA5, 0x5D, 0x02, 0x3B}, "found line"};  // (0 or 1; 2 = no room for it, item)
+// Up to five wait, 12 bytes each: way, item, float how bright. The one on show: step (1 = new), way, item, brightness.
+constexpr std::uintptr_t kFoundStep = 0x284D940, kFoundItem = 0x284D948, kFoundBright = 0x284D94C, kFoundLines = 0x284D960, kFoundCount = 0x284D968;
+constexpr Function kDrawFound {0x273730, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "draw the found line"};  // (more wait)
+constexpr Function kPickupSound {0x2955E0, {0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x49, 0x8B}, "pickup sound"};  // (which, 0, where)
+constexpr Function kHandsAt {0x29EB20, {0x40, 0x53, 0x55, 0x57, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00, 0x0F}, "where a joint is"};
+constexpr Function kUnit {0x2A93D0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x0F, 0x10, 0x02, 0x48, 0x8B, 0xD9}, "unit vector"};  // its length comes fourth
+constexpr Function kRandom {0x1E0EB0, {0xE9, 0x7B, 0xAB, 0x13, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC}, "random"};
+constexpr Function kFadeAway {0x297E60, {0xF3, 0x0F, 0x10, 0x05, 0xB8, 0x79, 0x19, 0x00, 0x83, 0x09, 0x18, 0xF3}, "fade away"};  // (actor, frames)
+
+// What a room's script gives or takes: its instructions, with a stack at kThreadStack + 4 * the number at kThreadTop.
+constexpr int kThreadTop = 0x194, kThreadStack = 0x198;
+constexpr std::uint64_t kOpNext = 2;               // a script instruction's answer: done, on to the next
+constexpr Function kScriptBag {0x1AC700, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x4C, 0x8B, 0x15, 0x93, 0xC4, 0x6B}, "script: into the bag"};  // item, how many (less than 0: out of it)
+constexpr Function kScriptPockets {0x1AEE50, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x7C, 0x24, 0x10, 0x48, 0x63}, "script: into the pockets"};  // item, whose; leaves 1 = no room
+constexpr Function kScriptReward {0x1B13E0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x63, 0x81, 0x94, 0x01, 0x00}, "script: a reward"};  // its number
+constexpr Function kScriptDrop {0x1B1000, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B, 0x05, 0x7B, 0x3A, 0x3A}, "script: a drop"};  // row of the table, place
+constexpr int kThreadAt = 0x190;                   // u32: which instruction of the room's file it is at
+constexpr Function kScriptMunny {0x1AF190, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0x42, 0x1F}, "script: munny"};  // how much
+
+// Pots, crates and barrels: all four places in the game where one breaks call kBreakDrops.
+constexpr std::uintptr_t kDropRows = 0x2D64FF0, kAfterLight = 0x2C318B;  // 13 bytes a row: 7 numbers, 3 x (chance in %, item); where the light kind calls from
+constexpr int kDropRowSize = 13;
+constexpr int kCarried = 0x98;                         // u32 of an actor: handle of who carries it, or of what it carries
+constexpr Function kBreakDrops {0x2ABBB0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B, 0x05, 0xCB, 0x8E, 0x2A}, "a thing breaks: drops"};  // (actor, which of its two rows)
+constexpr Function kThingGone {0x2C5640, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0xD2, 0x01}, "a broken thing goes"};
+constexpr Function kPuff {0x2AE650, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x49, 0x8B}, "a thing breaks: effect"};  // (what +0x68 is a handle of, 0, 20000, place)
+constexpr Function kHandOver {0x2C1110, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "a thing hands over its item"};  // (thing, who hit it)
+constexpr Function kNearThing {0x2C11A0, {0x40, 0x55, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x58, 0x48, 0x8B, 0x05, 0xD9}, "a thing waits for Sora"};  // (thing)
+constexpr Function kFadeOut {0x2A0F40, {0x0F, 0x57, 0xC0, 0x0F, 0x2F, 0xD0, 0x76, 0x0F, 0xF3, 0x0F, 0x5C, 0x49}, "fade out"};  // (actor, to, time)
+constexpr std::uintptr_t kFadeTime = 0x42F94C;       // float
+
+// The shop (kh1_shop.cpp).
+constexpr std::uintptr_t kAfterSora = 0x1C9CB6;        // the same once "Sora" is in it
+constexpr std::uintptr_t kAfterStock = 0x1C9D86;       // where the list goes on once "Stock" is in it
+constexpr std::uintptr_t kShopChoices = 0x23DE820, kShopChosen = 0x23DE81C;  // i32: the last line's number (Cancel); from 1
+constexpr std::uintptr_t kShopRow = 0x2E992AC, kShopItems = 0x2E992C8;       // i32; pointer to i32s
+constexpr int kBag = 0x499;                          // of kCharacters: u8 how many, by item
+constexpr Function kAppendText {0x1C31C0, {0x48, 0x83, 0xEC, 0x08, 0x33, 0xC0, 0x4C, 0x8B, 0xDA, 0x4C, 0x8B, 0xD1}, "add to a text"};  // (text, more)
+constexpr std::uintptr_t kShopBox = 0x23DE430, kShopFill = 0x1C9C60;  // the box of that list; what fills it once it is open
+constexpr int kBoxLines = 0x44;                        // of a text box: float how many lines it is made for
+constexpr Function kOpenBox {0x173470, {0x40, 0x55, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xEA, 0x48}, "open a text box"};  // (box, what then, bool)
+constexpr Function kShopChosenFor {0x1C9E20, {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x15, 0xE5, 0x09, 0x00, 0x00, 0xC7}, "shop: who is it for"};  // a line of the list is chosen
+constexpr Function kShopBuy {0x3012C0, {0x48, 0x83, 0xEC, 0x28, 0x8B, 0x0D, 0xE2, 0x7F, 0xB9, 0x02, 0xE8, 0x91}, "shop: buy"};  // the item bought, below 0 = why not
+
+// The settings menu (kh1_config.cpp).
+constexpr std::uintptr_t kConfigRow = 0x2E98F18;       // i32: where the cursor is, 0 to 7
+constexpr std::uintptr_t kConfigLast = 0x5463F0;       // i32s: each row's last choice
+constexpr std::uintptr_t kConfigIcon = 0x2E91610;      // pointer to the arrow's size: +0x150 and +0x152, i16, in 1/16
+constexpr std::uintptr_t kMenuRowHeight = 0x545360, kMenuRowGap = 0x545368;  // i32: every menu's
+constexpr std::uintptr_t kMenuPad = 0x2E95940;         // pointer; +8 u32: pressed now, +0x10: with repeats
+constexpr std::uintptr_t kMenuCancel = 0x5456A4, kMenuConfirm = 0x5456A0;    // u32: which buttons those are
+constexpr int kListPitch = 0xF0, kListRows = 0xF8, kListShown = 0xFA;        // of a menu's list, i16; the first in 1/16
+constexpr int kConfigNameText = 0x126, kConfigChoiceText = 0x127, kConfigHelpText = 0x144;  // the first row's; the last row's
+constexpr Function kConfigScreen {0x2FA210, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "settings menu"};  // (list) buttons and drawing
+constexpr Function kConfigHelp {0x2FA1A0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B}, "settings menu: help"};
+constexpr Function kGetSetting {0x2FB300, {0x83, 0xF9, 0x05, 0x77, 0x57, 0x48, 0x63, 0xC1, 0x48, 0x8D, 0x15, 0xF1}, "a setting"};  // (row)
+constexpr Function kSetSetting {0x2FB3D0, {0x83, 0xF9, 0x05, 0x0F, 0x87, 0x92, 0x00, 0x00, 0x00, 0x48, 0x63, 0xC1}, "change a setting"};  // (row, value)
+constexpr Function kMenuText {0x2D0970, {0x48, 0x8B, 0x05, 0xD9, 0xA2, 0xB4, 0x02, 0xFF, 0xC9, 0x0F, 0xB7, 0x04}, "menu text"};  // (number)
+constexpr Function kConfigActive {0x2E5220, {0x48, 0x39, 0x0D, 0x99, 0xEF, 0xBA, 0x02, 0x75, 0x16, 0x8B, 0x81, 0xB8}, "menu has the buttons"};
+constexpr Function kConfigBox {0x2D7910, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x48, 0x63, 0xC2, 0x45, 0x8B, 0xD9}, "menu: box with text"};  // (list, look, 2, how, x, y, width, text x, text)
+constexpr Function kConfigBar {0x2F2B80, {0x48, 0x83, 0xEC, 0x38, 0xC7, 0x44, 0x24, 0x28, 0x46, 0x46, 0xF0, 0x80}, "menu: bar"};  // (list, x, y, width)
+constexpr Function kConfigArrow {0x2EEEE0, {0x48, 0x83, 0xEC, 0x68, 0x8B, 0x84, 0x24, 0xB8, 0x00, 0x00, 0x00, 0x89}, "menu: small picture"};
+// The title screen: one function, a step number, a row
+constexpr Function kTitleStep {0x38D9B0, {0x40, 0x57, 0x48, 0x83, 0xEC, 0x40, 0xBF, 0x00, 0x20, 0x00, 0x00, 0xE8}, "title screen"};
+constexpr Function kCircleConfirms {0x2F6AD0, {0x48, 0x83, 0xEC, 0x28, 0xE8, 0x47, 0x44, 0xE3, 0xFF, 0x66, 0x83, 0x78}, "which button confirms"};
+constexpr Function kUploadTitle = kUpload;
+constexpr std::uint32_t kModeTitle = 3;           // kAppMode
+constexpr std::uintptr_t kTitleState = 0x2EE8BB8, kTitleRow = 0x2EE8BB0, kTitleLastRow = 0x2EE8BB4, kTitleIdle = 0x2EE8BA4;
+// Before the menu: three pictures (copyright, logos), each loaded, shown for 300 frames and faded for 10, counted in kTitleIdle, while
+// the save folder is looked at (kSaveCheck: 0 = nothing under way); then the menu's own opening, which any press cuts short.
+constexpr int kLogoSteps[] = {6, 7, 0xB, 0xC, 0x10}, kLastLogoStep = 0x11, kTitleOpening = 0x1A;
+constexpr std::uintptr_t kSaveCheck = 0x2EE8F50, kAnyPressed = 0x298C9B4;  // u32s
+constexpr Function kPickTarget {0x2B8250, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x48, 0x89}, "whom an enemy goes for"};  // (enemy, percent[4], how far, most who aim already)
+constexpr int kTitleMenu = 0x1B, kTitleNewGame = 0x24, kTitleIdleFrom = 0x9C9;
+constexpr std::uintptr_t kTheater = 0x22EC08C;    // i32: the game has been finished: four rows
+constexpr std::uintptr_t kTitleFade = 0x233FDDC;  // u32: 0x80 = the rows take a press
+constexpr std::uintptr_t kMenuWindow = 0x2E1F470, kNewGameYes = 0x2E9C1C4;  // u32: a window is open; NEW GAME's was closed with Yes
+constexpr std::uintptr_t kSettings = 0x2E1F4D8;   // pointer
+constexpr int kSetDifficulty = 0x2C;              // i32: 0 Beginner, 1 Final Mix, 2 Proud
+constexpr int kAbilities = 0x44, kAbilitiesMost = 0x30;  // Sora's, a byte each in kCharacters, 0x80 = has it, but off
+// Game Over: its menu, and the steps that wait for it
+constexpr Function kOverOpen {0x18B9B0, {0x48, 0x83, 0xEC, 0x28, 0x33, 0xC9, 0xC7, 0x05, 0xE8, 0x4D, 0x1B, 0x02}, "Game Over menu"};
+constexpr Function kOverMenu {0x18BA00, {0x48, 0x83, 0xEC, 0x28, 0x83, 0x3D, 0xD5, 0xD4, 0xD0, 0x02, 0x00, 0x75}, "Game Over: the pick"};
+constexpr Function kCopyBack {0x2CF3C0, {0x41, 0xB8, 0x00, 0x6C, 0x01, 0x00, 0x48, 0x8D, 0x15, 0x93, 0x0B, 0xB3}, "Continue: the save as the room was entered"};
+constexpr Function kCopyMake {0x2CF3E0, {0x41, 0xB8, 0x00, 0x6C, 0x01, 0x00, 0x48, 0x8D, 0x15, 0x73, 0x9F, 0xB1}, "the copy of the save, as a room is entered"};
+constexpr Function kOverList {0x18BA60, {0x48, 0x83, 0xEC, 0x28, 0x83, 0x3D, 0x05, 0x3A, 0xC9, 0x02, 0x00, 0x75}, "Game Over: the save list"};
+constexpr std::uintptr_t kOverWindow = 0x2E98EE0, kOverAnswer = 0x2E98EE4, kOverClosing = 0x2E98EF8;  // u32: up; row; 1 = a row was pressed
+constexpr std::uintptr_t kListLoaded = 0x2E959F0;  // u32: the save list was closed by loading one
+constexpr Function kMenuSound {0x17A040, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x45, 0x33, 0xC0, 0x8B, 0xD9, 0x8B}, "menu sound"};
 
 }  // namespace kh1coop::game

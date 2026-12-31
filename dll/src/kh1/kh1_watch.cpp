@@ -3,6 +3,7 @@
 // Title Screen. Waiting has no choice of its own: the screen goes by itself when they are back.
 #include <windows.h>
 
+#include <algorithm>
 #include <cwchar>
 
 #include "kh1.hpp"
@@ -23,30 +24,39 @@ int g_selected = 0;
 
 bool InRoom() { return Read<std::uint32_t>(Exe() + kAppMode) == kModeRoom; }
 
-void Lost(std::uint32_t nowMs, Screen* s) {
+// Asks over a held PAUSE: 0 or 1 once chosen, else -1.
+int Ask(std::uint32_t nowMs, Screen* s, const wchar_t* title, const wchar_t* line, const wchar_t* first) {
     const std::uint32_t pressed = TakeButtons();
     PauseHold(true);
-    if (!PauseHeldUp()) return void(g_upSince = 0);  // a menu or a load is still up: right after it
+    if (!PauseHeldUp()) return g_upSince = 0, -1;  // a menu or a load is still up: right after it
     if (!g_upSince) g_upSince = nowMs | 1, g_selected = 0;
-    s->kind = Screen::kLost;
+    s->kind = Screen::kAsk;
+    std::swprintf(s->title, 80, L"%ls", title);
+    std::swprintf(s->line, 80, line, PeerName());
+    std::swprintf(s->items[0], 40, L"%ls", first);
+    std::swprintf(s->items[1], 40, L"Title Screen");
+    if (nowMs - g_upSince >= kNoPickMs) {
+        if (pressed & kPadUp) g_selected = 0;
+        if (pressed & kPadDown) g_selected = 1;
+    }
     s->selected = g_selected;
-    std::swprintf(s->title, 80, L"Connection lost");
-    std::swprintf(s->line, 80, L"Waiting for %hs to come back", PeerName());
-    if (nowMs - g_upSince < kNoPickMs) return;
-    if (pressed & kPadUp) g_selected = 0;
-    if (pressed & kPadDown) g_selected = 1;
-    s->selected = g_selected;
-    if (!(pressed & kPadCross)) return;
-    Log("lost: %s", g_selected ? "Title Screen" : "Continue Alone");
-    g_leaving = g_selected != 0;
-    g_watch.GoOnAlone();  // after the title screen as well: they know
+    if (nowMs - g_upSince < kNoPickMs || !(pressed & kPadCross)) return -1;
+    Log("screen: %ls: %ls", title, s->items[g_selected]);
     PauseHold(false);
     s->kind = Screen::kNone;
+    g_leaving = g_selected == 1;
+    return g_selected;
 }
 
 }  // namespace
 
 void WatchFrame(std::uint32_t nowMs) {
+    if (Screen s; TitleScreen(&s) || OverScreen(&s)) return ScreenShow(s);
+    if (!CoopOn()) {
+        g_watch = LinkWatch {};
+        PauseHold(false);
+        return ScreenShow(Screen {});
+    }
     const LinkWatch::State before = g_watch.Now(), state = g_watch.Frame(LinkPeerAgeMs());
     if (state != before)
         Log("lost: %s", state == LinkWatch::kLost ? "nothing from the other game for 3 s" : "the other game is there");
@@ -55,14 +65,18 @@ void WatchFrame(std::uint32_t nowMs) {
         if (!InRoom()) g_leaving = false;
         else if (!PauseHeldUp()) GoToTitle();
     } else if (state == LinkWatch::kLost && InRoom()) {
-        Lost(nowMs, &s);
+        if (Ask(nowMs, &s, L"Connection lost", L"Waiting on %hs to come back", L"Continue Alone") >= 0)
+            g_watch.GoOnAlone();  // after the title screen as well: they know
+    } else if (state == LinkWatch::kConnected && StoryAsks() && InRoom()) {
+        if (Ask(nowMs, &s, L"Your story is further", L"In co-op, %hs's story counts for both", L"Play their story") == 0) StoryAgree();
     } else {
         PauseHold(false);
         g_upSince = 0;
         TakeButtons();
-        if (LoadHeldMs() >= kWaitShownMs && state == LinkWatch::kConnected) {
+        const bool scene = SceneHeldMs() || StillInScene(LinkNewest());
+        if ((std::max)(LoadHeldMs(), SceneHeldMs()) >= kWaitShownMs && state == LinkWatch::kConnected) {
             s.kind = Screen::kWait;
-            std::swprintf(s.title, 80, L"Waiting for %hs to load in", PeerName());
+            std::swprintf(s.title, 80, scene ? L"Waiting on %hs to finish the scene" : ComingMs(LinkNewest()) ? L"Waiting on %hs to come here too" : L"Waiting on %hs to load in", PeerName());
             std::swprintf(s.line, 80, L"You'll continue together");
         }
     }

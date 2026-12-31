@@ -22,12 +22,21 @@ using namespace game;
 // his moves. Riku's own files have one way to run and one attack combo, Kairi's only a way to stand and one to walk.
 // Riku is the one with Soul Eater; xa_ex_1010 is the same with the wooden sword of the islands.
 struct Files {
-    const char *model, *motions, *name, *body;
-    const BodyMap* map;
+    const char *name, *body;
+    const BodyMap *map, *mer;
 };
-constexpr Files kFiles[] = {{"xa_ex_0010.mdls", "xa_ex_0010.mset", "Sora", nullptr, nullptr},
-                            {"xa_ex_0010.mdls", "xa_ex_0010.mset", "Riku", "xa_ex_1560.mdls", &kRikuMap},
-                            {"xa_ex_0010.mdls", "xa_ex_0010.mset", "Kairi", "xa_ex_1020.mdls", &kKairiMap}};
+constexpr Files kFiles[] = {{"Sora", nullptr, nullptr, nullptr},
+                            {"Riku", "xa_ex_1560.mdls", &kRikuMap, &kRikuMerMap},
+                            {"Kairi", "xa_ex_1020.mdls", &kKairiMap, &kKairiMerMap}};
+// Two worlds have a Sora of their own. The motions here are for when the room's own set can't be had (RoomMotions).
+struct Look {
+    const char *model, *motions;
+};
+Look LookHere() {
+    const int world = Read<std::int32_t>(Exe() + kWorld);
+    return world == kAtlantica ? Look {"xa_lm_0000.mdls", "xa_lm_0000.mset"} : world == kHalloweenTown ? Look {"xa_nm_0000.mdls", "xa_nm_0000.mset"} : Look {"xa_ex_0010.mdls", "xa_ex_0010.mset"};
+}
+int JointsOf(std::uintptr_t model) { return Read<std::int16_t>(model); }
 
 constexpr std::uint32_t kOurId = 0x00027FF0;  // kind 2, a number no room comes near
 // Handles are 32 MB areas and the game has 64 of them for good, so all of ours lives in one.
@@ -41,8 +50,27 @@ constexpr float kBlend = 5.0f;               // frames from one motion into the 
 
 enum class Step { kIdle, kBody, kModel, kMotions, kLoaded };
 
+std::uintptr_t g_set = 0;  // the motions in use: the room's, or g_motions
 std::uintptr_t g_record = 0, g_model = 0, g_motions = 0, g_body = 0, g_skeleton = 0;
 Retarget g_retarget;
+
+std::uint32_t g_ownRoom = ~0u;
+// The same for our own player: the game goes on playing Sora, and Riku or Kairi is what they see.
+struct Own {
+    std::uintptr_t file = 0, skeleton = 0, held = 0;  // held: Sora's joints with nothing of him to see but the Keyblade
+    Retarget retarget;
+    bool asked = false, came = false, refused = false;
+    std::uint32_t askedAt = 0;
+    std::uintptr_t sora = 0;  // the one it was loaded for
+    const Files* files = nullptr;
+} g_own;
+bool g_holds = false, g_theyHold = false;  // the Keyblade is out: our player's, theirs
+std::uintptr_t g_heldSkeleton = 0;
+// Joints of his: what he holds and its chain hang from those.
+struct HeldJoints {
+    int hand, first, last;
+};
+constexpr HeldJoints kSoraHeld = {100, 280, 292}, kMerHeld = {146, 174, 186};
 Step g_step = Step::kIdle;
 Character g_loaded = Character::kCount;  // whose files are in our memory
 std::uint32_t g_since = 0, g_roomSince = 0, g_room = ~0u;
@@ -74,10 +102,10 @@ PlayMotionFn g_playMotion = nullptr, g_setMotion = nullptr, g_nextMotion = nullp
 VariantFn g_variant = nullptr;
 bool g_ours = false;  // the motion being started is the one we want
 
-std::uintptr_t __fastcall HookFindRecord(std::uint32_t id) { return id == kOurId ? g_record : g_findRecord(id); }
+std::uintptr_t __fastcall HookFindRecord(std::uint32_t id) { return id == kOurId ? g_record : id == Extra::kExtraId && g_extra.record ? g_extra.record : g_findRecord(id); }
 
 std::uintptr_t __fastcall HookMotionsOf(std::uintptr_t model) {
-    return model == g_model ? g_motions : g_motionsOf(model);
+    return model == g_model ? g_set : model && model == g_extra.model ? g_extra.motions : g_motionsOf(model);
 }
 
 // To the game ours is someone who stands still, so one frame after we made them run it had them stand again (seen in
@@ -95,7 +123,7 @@ void* LeftOut(std::uintptr_t actor, std::uint32_t motion, void* caller) {
     return reinterpret_cast<void*>(actor + kMotionQueue);  // what the functions give back
 }
 
-bool ByTheGame(std::uintptr_t actor) { return actor && actor == g_actor && !g_ours; }
+bool ByTheGame(std::uintptr_t actor) { return (actor && (actor == g_actor || actor == g_extra.actor) && !g_ours) || CastBusy(actor); }
 
 void* __fastcall HookPlayMotion(std::uintptr_t actor, std::uint32_t motion, float blend) {
     return ByTheGame(actor) ? LeftOut(actor, motion, _ReturnAddress()) : g_playMotion(actor, motion, blend);
@@ -117,13 +145,86 @@ std::uint64_t __fastcall HookVariant(std::uintptr_t tables, std::uint64_t slot, 
 DrawFn g_draw = nullptr;
 std::uintptr_t FromHandle(std::uint32_t handle) { return Call<FromHandleFn>(kFromHandle)(handle); }
 
-void* __fastcall HookDraw(std::uintptr_t skeleton, std::uintptr_t view, std::uintptr_t how, std::uintptr_t actor) {
-    if (actor && actor == g_actor && g_retarget.Ready() && skeleton == FromHandle(Read<std::uint32_t>(actor + kSkeleton))) {
-        if (const std::uintptr_t now = FromHandle(Read<std::uint32_t>(skeleton + kSkelMatrices))) {
-            g_retarget.Apply(reinterpret_cast<const Matrix*>(now), Read<float>(actor + kPos + 4),
-                             reinterpret_cast<Matrix*>(g_skeleton + kSkeletonSize));
-            skeleton = g_skeleton;
+// What our Sora holds: the pieces of a drawing that say so.
+struct Held {
+    std::uintptr_t mesh = 0;
+    std::uint32_t light = 0, colour = 0;
+};
+Held OurHeld(std::uintptr_t how) {
+    const std::uintptr_t sora = Read<std::uintptr_t>(Exe() + kSoraActor);
+    const std::uintptr_t held = sora ? FromHandle(Read<std::uint32_t>(sora + kHeld)) : 0;
+    if (!held) return {};
+    return {FromHandle(Read<std::uint32_t>(held + 4)), Read<std::uint32_t>(how + kDrawHeld - 0x0C), Read<std::uint32_t>(held + 0x0C)};
+}
+void Hold(std::uintptr_t how, const Held& h) {
+    Write<std::uintptr_t>(how + kDrawHeld, h.mesh);
+    Write<std::uint32_t>(how + kDrawHeld + 8, h.light);
+    Write<std::uint32_t>(how + kDrawHeld + 12, h.colour);
+}
+
+// Riku or Kairi instead of the Sora the game is drawing. Riku's own sword is part of him, so the Keyblade is left out; Kairi
+// gets it, by drawing Sora once more with everything but his Keyblade shrunk to nothing. In Atlantica they both get his tail
+// that way: their own legs are shrunk to nothing there.
+void* DrawBody(std::uintptr_t sora, std::uintptr_t view, std::uintptr_t how, std::uintptr_t actor, Retarget* retarget,
+               std::uintptr_t skeleton, std::uintptr_t heldSkeleton) {
+    const auto* now = reinterpret_cast<const Matrix*>(FromHandle(Read<std::uint32_t>(sora + kSkelMatrices)));
+    if (!now) return g_draw(sora, view, how, actor);
+    auto* body = reinterpret_cast<Matrix*>(skeleton + kSkeletonSize);
+    retarget->Apply(now, actor ? Read<float>(actor + kPos + 4) : retarget->Ground(now), body);
+    const std::uintptr_t weapon = Read<std::uintptr_t>(how + kDrawHeld);
+    Write<std::uintptr_t>(how + kDrawHeld, 0);
+    void* out = g_draw(skeleton, view, how, actor);
+    const bool holds = weapon && retarget->Count() == kKairiMap.bodyJoints, tail = retarget->Tail();
+    if (holds) Write<std::uintptr_t>(how + kDrawHeld, weapon);
+    if (!holds && !tail) return Write<std::uintptr_t>(how + kDrawHeld, weapon), out;
+    std::memcpy(reinterpret_cast<void*>(heldSkeleton), reinterpret_cast<const void*>(sora), kSkeletonSize);
+    Write<std::uint32_t>(heldSkeleton + kSkelMatrices, Call<HandleOfFn>(kHandleOf)(heldSkeleton + kSkeletonSize));
+    auto* held = reinterpret_cast<Matrix*>(heldSkeleton + kSkeletonSize);
+    const HeldJoints& in = tail ? kMerHeld : kSoraHeld;
+    const float *hand = holds ? body[kKairiHand].m[3] : nullptr, *hips = now[retarget->SoraHips()].m[3];
+    for (int i = 0; i < retarget->SoraCount(); ++i) {
+        const bool keyblade = holds && i >= in.first && i <= in.last;
+        if (tail && i < kFirstUpper) {
+            held[i] = now[i];
+            continue;
         }
+        held[i] = keyblade ? now[i] : Matrix {};
+        for (int k = 0; k < 3; ++k) held[i].m[3][k] = keyblade ? hand[k] + now[i].m[3][k] - now[in.hand].m[3][k] : tail ? hips[k] : hand[k];
+        held[i].m[3][3] = 1;
+    }
+    out = g_draw(heldSkeleton, view, how, actor);
+    Write<std::uintptr_t>(how + kDrawHeld, weapon);
+    return out;
+}
+
+std::uintptr_t ModelOf(std::uintptr_t skeleton) {
+    const std::uintptr_t parts = Read<std::uintptr_t>(skeleton);
+    return parts ? Read<std::uintptr_t>(parts) : 0;
+}
+
+void* __fastcall HookDraw(std::uintptr_t skeleton, std::uintptr_t view, std::uintptr_t how, std::uintptr_t actor) {
+    // The main menu's Sora belongs to nobody of the room, but has the room's Sora's model.
+    if (!actor && g_own.came && g_own.retarget.Ready() && Read<std::uint32_t>(Exe() + kMenuOpen)) {
+        const std::uintptr_t sora = Read<std::uintptr_t>(Exe() + kSoraActor), his = sora ? FromHandle(Read<std::uint32_t>(sora + kSkeleton)) : 0;
+        if (his && skeleton != his && ModelOf(skeleton) && ModelOf(skeleton) == ModelOf(his))
+            return DrawBody(skeleton, view, how, 0, &g_own.retarget, g_own.skeleton, g_own.held);
+    }
+    if (!actor || skeleton != FromHandle(Read<std::uint32_t>(actor + kSkeleton))) return g_draw(skeleton, view, how, actor);
+    if (actor == g_actor) {
+        if (g_theyHold) {  // ours has no weapon of its own
+            Held held = OurHeld(how);
+            if (const std::uintptr_t mesh = BladeTheirs()) {
+                if (!held.mesh) held.light = Read<std::uint32_t>(how + kDrawHeld - 0x0C), held.colour = 0xFF808080;
+                held.mesh = mesh;
+            }
+            Hold(how, held);
+        }
+        if (g_retarget.Ready()) return DrawBody(skeleton, view, how, actor, &g_retarget, g_skeleton, g_heldSkeleton);
+    } else if (actor == Read<std::uintptr_t>(Exe() + kSoraActor)) {
+        g_holds = Read<std::uintptr_t>(how + kDrawHeld) != 0;
+        // Story scenes keep Sora: they are about him, and only he moves his face. (kInCutscene is also set at a chest.)
+        if (g_own.came && actor == g_own.sora && g_own.retarget.Ready() && !InScene())
+            return DrawBody(skeleton, view, how, actor, &g_own.retarget, g_own.skeleton, g_own.held);
     }
     return g_draw(skeleton, view, how, actor);
 }
@@ -164,8 +265,7 @@ void __fastcall OnLoaded(std::uint32_t size, std::uint64_t, std::uintptr_t desti
     if (destination != g_waitingFor || !size) return;
     g_waitingFor = 0;
     g_size = size;
-    g_good = size <= kPart && LooksRight(destination, size);
-    if (g_good) destination == g_motions ? FixMotions(destination) : FixModel(destination);
+    g_good = size <= (destination == g_motions ? kPart / 2 : kPart) && MakeReady(destination, size, destination == g_motions);
 }
 
 void Load(const char* file, std::uintptr_t to, Step step, std::uint32_t nowMs) {
@@ -178,33 +278,69 @@ void Load(const char* file, std::uintptr_t to, Step step, std::uint32_t nowMs) {
 
 // The body's own skeleton, as the game builds one (exe+0x1D5B10), but in our memory: no place of the game's is used up and
 // a closing room has nothing of it to throw away. Its face doesn't move: the texture changes (+0x18) are left out.
-bool MakeBody(const BodyMap& map) {
-    const std::uintptr_t sora = g_model + Int(g_model + 4), body = g_body + Int(g_body + 4);
+bool MakeBody(const BodyMap& map, std::uintptr_t soraModel, std::uintptr_t file, std::uintptr_t skeleton, Retarget* retarget) {
+    const std::uintptr_t body = file + Int(file + 4);
     auto part = [](std::uintptr_t obj, int field) { return FromHandle(Read<std::uint32_t>(obj + field)); };
-    const std::uintptr_t soraModel = part(sora, kObjModel), model = part(body, kObjModel);
+    const std::uintptr_t model = part(body, kObjModel);
     if (!soraModel || !model) return false;
     auto joints = [](std::uintptr_t m) { return reinterpret_cast<const FileJoint*>(FromHandle(Read<std::uint32_t>(m + kModelJoints))); };
-    if (!g_retarget.Set(map, joints(soraModel), Read<std::int16_t>(soraModel), joints(model), Read<std::int16_t>(model)))
+    if (!retarget->Set(map, joints(soraModel), Read<std::int16_t>(soraModel), joints(model), Read<std::int16_t>(model)))
         return false;
-    std::memset(reinterpret_cast<void*>(g_skeleton), 0, kSkeletonSize + sizeof(Matrix) * map.bodyJoints);
-    Write<std::uintptr_t>(g_skeleton, g_skeleton + kSkelParts);
+    std::memset(reinterpret_cast<void*>(skeleton), 0, kSkeletonSize + sizeof(Matrix) * map.bodyJoints);
+    Write<std::uintptr_t>(skeleton, skeleton + kSkelParts);
     const std::uintptr_t parts[5] = {model, part(body, kObjShadow), part(body, kObjExtra), part(body, kObjTextures), body};
-    std::memcpy(reinterpret_cast<void*>(g_skeleton + kSkelParts), parts, sizeof(parts));
-    Write<std::uint32_t>(g_skeleton + kSkelMatrices, Call<HandleOfFn>(kHandleOf)(g_skeleton + kSkeletonSize));
+    std::memcpy(reinterpret_cast<void*>(skeleton + kSkelParts), parts, sizeof(parts));
+    Write<std::uint32_t>(skeleton + kSkelMatrices, Call<HandleOfFn>(kHandleOf)(skeleton + kSkeletonSize));
     return true;
 }
 
-void MakeRecord(const Pose& p) {
-    auto* r = reinterpret_cast<std::uint8_t*>(g_record);
+void __fastcall OnOwnLoaded(std::uint32_t size, std::uint64_t, std::uintptr_t at) {
+    if (at != g_own.file || !g_own.asked || g_own.came || !size) return;
+    if (size > kPart / 2 || !LooksRight(at, size)) {
+        g_own.refused = true;
+        return Log("partner: %s isn't a file we know: you see Sora", g_own.files->body);
+    }
+    FixModel(at);
+    g_own.came = true;
+}
+
+// Loaded anew in each room, like the other player's, but at once: it should be there when the picture comes up.
+void OwnFrame(Character who, std::uint32_t nowMs) {
+    const std::uintptr_t sora = Read<std::uintptr_t>(Exe() + kSoraActor);
+    if (sora != g_own.sora || g_room != g_ownRoom) {
+        g_own.sora = sora, g_ownRoom = g_room;
+        g_own.asked = g_own.came = false;
+        g_own.retarget = {};
+    }
+    const Files& files = kFiles[static_cast<int>(who)];
+    if (!sora || !files.map || g_own.refused) return;
+    if (!g_own.asked || (!g_own.came && nowMs - g_own.askedAt > kLoadMs)) {
+        g_own.asked = true, g_own.askedAt = nowMs, g_own.files = &files;
+        Call<QueueLoadFn>(kQueueLoad)(files.body, g_own.file, OnOwnLoaded, 0);
+        return;
+    }
+    if (!g_own.came || g_own.retarget.Ready() ) return;
+    const std::uintptr_t skeleton = FromHandle(Read<std::uint32_t>(sora + kSkeleton));
+    const std::uintptr_t parts = skeleton ? Read<std::uintptr_t>(skeleton) : 0;
+    if (!parts) return;
+    static std::uint32_t told = ~0u;
+    const std::uintptr_t model = Read<std::uintptr_t>(parts);
+    const bool made = model && MakeBody(JointsOf(model) == kMerJoints ? *files.mer : *files.map, model, g_own.file, g_own.skeleton, &g_own.retarget);
+    if (told != g_room) Log(made ? "partner: you are %s, %u ms after the room" : "partner: Sora has another body here: you are not %s (%u ms)", files.name, nowMs - g_own.askedAt);
+    told = g_room;
+}
+
+void MakeRecord(std::uint32_t id, std::uintptr_t record, std::uintptr_t model, const Pose& p) {
+    auto* r = reinterpret_cast<std::uint8_t*>(record);
     std::memset(r, 0, kRecordSize);
-    Write<std::uint32_t>(g_record, kOurId);
-    Write<std::uint32_t>(g_record + kRecFlags, 0x1C28 | 3);
-    Write<std::uint32_t>(g_record + kRecModel, Call<HandleOfFn>(kHandleOf)(g_model));
+    Write<std::uint32_t>(record, id);
+    Write<std::uint32_t>(record + kRecFlags, 0x1C28 | 3);
+    Write<std::uint32_t>(record + kRecModel, Call<HandleOfFn>(kHandleOf)(model));
     const float place[4] = {p.x, p.y, p.z, p.yaw}, one[3] = {1, 1, 1};
     std::memcpy(r + kRecPos, place, sizeof(place));
     std::memcpy(r + 0x2C, one, sizeof(one));
-    Write<float>(g_record + 0x44, 100.0f);
-    Write<std::uint16_t>(g_record + kRecChar, 200);
+    Write<float>(record + 0x44, 100.0f);
+    Write<std::uint16_t>(record + kRecChar, 200);
     r[0x54] = 4;
     r[kRecSlots] = 1;
     r[kRecGroup] = 0x7F;  // no wave of enemies counts it
@@ -242,34 +378,26 @@ void RoomClosed(std::uint32_t nowMs) {
 
 void Spawn(const Pose& p) {
     ++g_tries;
-    if (!RoomForOne()) return Log("partner: this room has no place left for another character");
     // Without its package the game would write through a null pointer while building Sora (exe+0x27F6E9).
     if (!Call<PackageOfFn>(kPackageOf)(g_model, 0)) {
         g_step = Step::kIdle;
         return Log("partner: the game forgot the model's package (try %d)", g_tries);
     }
-    MakeRecord(p);
     g_stance = p.flags & (kBattle | kPlainHands);
-    const std::uintptr_t actor = Call<SpawnFn>(kSpawn)(kOurId);
-    const std::uintptr_t first = Exe() + kActors;
-    if (actor < first || actor >= first + static_cast<std::uintptr_t>(kActorCount) * kActorSize)
-        return Log("partner: the game refused the character (try %d)", g_tries);
+    const std::uintptr_t actor = SpawnShown(kOurId, g_record, g_model, p), first = Exe() + kActors;
+    if (!actor) return Log("partner: the game refused the character, or the room is full (try %d)", g_tries);
     g_actor = actor;
+    g_tries = 0;  // only refusals count: every scene and every summon takes the character away and brings it back
     g_motion = 0xFFFF;
     Log("partner: %s stands in world %u room %u (actor %d)", kFiles[p.character].name, p.world, p.room,
         static_cast<int>((actor - first) / kActorSize));
 }
 
 void Drive(const Pose& p) {
-    const float at[4] = {p.x, p.y, p.z, 1}, facing[4] = {std::sin(p.yaw), 0, std::cos(p.yaw), 0};
-    auto put = [](int field, const float (&v)[4]) { std::memcpy(reinterpret_cast<void*>(g_actor + field), v, sizeof(v)); };
-    put(kPos, at);
-    put(kForward, facing);
-    put(kFacing, facing);
-    Write(g_actor + kYaw, p.yaw);
-    Write(g_actor + kYawWanted, p.yaw);
-    std::memset(reinterpret_cast<void*>(g_actor + kVelocity), 0, 6 * sizeof(float));  // no falling between two frames
-    const std::uint16_t want = p.motion;
+    MoveShown(g_actor, p);
+    // Hovering, or he hangs one step of falling (20) below them.
+    if (const bool hovers = p.holds & 4; hovers != (Read<std::uint32_t>(g_actor + kMoveState) == kInFlight)) Write<std::uint32_t>(g_actor + kMoveState, hovers ? kInFlight : 2u);
+    const std::uint16_t want = p.motion == kFloats && !CanFloat(g_actor, false) ? kLies : p.motion;
     const std::uint8_t stance = p.flags & (kBattle | kPlainHands);
     const bool other = stance != g_stance;
     g_stance = stance;
@@ -284,14 +412,23 @@ void Drive(const Pose& p) {
     }
     g_motion = want;
     g_motionCount = p.motionCount;
-    g_ours = true;
-    Call<PlayMotionFn>(kPlayMotion)(g_actor, want, kBlend);
-    g_ours = false;
+    PlayShown(g_actor, want, kBlend);
+}
+
+// The motions our own Sora has in this room: he has others in some worlds (flying in Neverland, 0x75 and on), and the other game
+// tells us numbers of the same set. It goes with the room, as the copy does.
+std::uintptr_t RoomMotions() {
+    const std::uintptr_t sora = Read<std::uintptr_t>(Exe() + kSoraActor);
+    const std::uintptr_t record = sora ? g_findRecord(Read<std::uint32_t>(sora + kId)) : 0;
+    const std::uintptr_t model = record ? FromHandle(Read<std::uint32_t>(record + kRecModel)) : 0;
+    const std::uintptr_t set = model ? g_motionsOf(model) : 0;
+    return set && Int(set) == 3 && Int(set + 4) == 0x80 ? set : 0;
 }
 
 // One step of getting `who`'s files into this room.
 void LoadStep(Character who, std::uint32_t nowMs) {
     const Files& files = kFiles[static_cast<int>(who)];
+    const Look look = LookHere();
     switch (g_step) {
         case Step::kLoaded:
             if (g_loaded == who) return;
@@ -300,12 +437,12 @@ void LoadStep(Character who, std::uint32_t nowMs) {
             g_loaded = who;
             g_retarget = {};
             if (files.body) return Load(files.body, g_body, Step::kBody, nowMs);
-            return Load(files.model, g_model, Step::kModel, nowMs);
+            return Load(look.model, g_model, Step::kModel, nowMs);
         case Step::kBody:
         case Step::kModel:
         case Step::kMotions: {
             const bool model = g_step == Step::kModel;
-            const char* file = g_step == Step::kBody ? files.body : model ? files.model : files.motions;
+            const char* file = g_step == Step::kBody ? files.body : model ? look.model : look.motions;
             if (!g_size) {
                 if (nowMs - g_since > kLoadMs) {
                     Log("partner: %s didn't load", file);
@@ -325,16 +462,69 @@ void LoadStep(Character who, std::uint32_t nowMs) {
                 g_tries = kTries;
                 return;
             }
-            if (g_step == Step::kBody) return Load(files.model, g_model, Step::kModel, nowMs);
-            if (model) return Load(files.motions, g_motions, Step::kMotions, nowMs);
+            if (g_step == Step::kBody) return Load(look.model, g_model, Step::kModel, nowMs);
+            if (model && !(g_set = RoomMotions())) return Load(look.motions, g_motions, Step::kMotions, nowMs);
+            if (!model) g_set = g_motions;
             g_step = Step::kLoaded;
-            if (files.map && !MakeBody(*files.map)) Log("partner: %s's joints aren't the ones we know: shown as Sora", files.name);
-            Log("partner: %s is loaded", files.name);
+            const std::uintptr_t sora = FromHandle(Read<std::uint32_t>(g_model + Int(g_model + 4) + kObjModel));
+            if (files.map && !(sora && MakeBody(JointsOf(sora) == kMerJoints ? *files.mer : *files.map, sora, g_body, g_skeleton, &g_retarget))) Log("partner: %s's joints aren't the ones we know: shown as Sora", files.name);
+            Log("partner: %s is loaded%s", files.name, g_set == g_motions ? ", with motions of our own" : "");
         }
     }
 }
 
 }  // namespace
+
+bool Holds() { return g_holds; }
+
+bool MakeReady(std::uintptr_t file, std::uint32_t size, bool motions) {
+    if (!LooksRight(file, size)) return false;
+    motions ? FixMotions(file) : FixModel(file);
+    return true;
+}
+
+std::uintptr_t SpawnShown(std::uint32_t id, std::uintptr_t record, std::uintptr_t model, const Pose& p) {
+    // Without its package the game would write through a null pointer while building it (exe+0x27F6E9).
+    if (!RoomForOne() || !Call<PackageOfFn>(kPackageOf)(model, 0)) return 0;
+    MakeRecord(id, record, model, p);
+    const std::uintptr_t actor = Call<SpawnFn>(kSpawn)(id), first = Exe() + kActors;
+    return actor >= first && actor < first + static_cast<std::uintptr_t>(kActorCount) * kActorSize ? actor : 0;
+}
+
+void MoveShown(std::uintptr_t actor, const Pose& p) {
+    const float at[4] = {p.x, p.y, p.z, 1}, facing[4] = {std::sin(p.yaw), 0, std::cos(p.yaw), 0};
+    auto put = [&](int field, const float (&v)[4]) { std::memcpy(reinterpret_cast<void*>(actor + field), v, sizeof(v)); };
+    put(kPos, at);
+    put(kForward, facing);
+    put(kFacing, facing);
+    Write(actor + kYaw, p.yaw);
+    Write(actor + kYawWanted, p.yaw);
+    std::memset(reinterpret_cast<void*>(actor + kVelocity), 0, 6 * sizeof(float));  // no falling between two frames
+}
+
+void PlayShown(std::uintptr_t actor, std::uint16_t motion, float blend) {
+    g_ours = true;
+    Call<PlayMotionFn>(kPlayMotion)(actor, motion, blend);
+    g_ours = false;
+}
+
+std::uintptr_t PartnerActor() { return Alive() ? g_actor : 0; }
+std::uintptr_t PartnerSpace() { return g_record ? g_record - 0x100 + 0x100000 : 0; }
+
+// A copy of our Sora's, with their HP and defence. The game shares one set among all who have none, so ours gets its own.
+void PartnerNumbers(const Pose& p) {
+    if (!Alive()) return;
+    const std::uintptr_t n = PartnerSpace() + 0x8000;
+    std::memcpy(reinterpret_cast<void*>(n), reinterpret_cast<const void*>(Exe() + kSoraNumbers), kNumbersSize);
+    Write<std::uint64_t>(n + kNumSaved, 0);
+    Write<std::int32_t>(n + kNumHp, p.hp);
+    Write<std::int32_t>(n + kNumMaxHp, p.maxHp);
+    Write<std::int32_t>(n + kNumMp, p.mp);
+    Write<std::int32_t>(n + kNumMaxMp, p.maxMp);
+    Write<std::int32_t>(n + kNumDefence, p.defence);
+    GiveFace(g_actor, g_loaded);
+    Write<std::uint32_t>(g_actor + kNumbers, Call<HandleOfFn>(kHandleOf)(n));
+}
 
 bool PartnerInit() {
     auto* raw = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, 2 * kArea, MEM_RESERVE, PAGE_NOACCESS));
@@ -346,6 +536,9 @@ bool PartnerInit() {
     g_motions = area + 2 * kPart;
     g_body = area + 3 * kPart;
     g_skeleton = area + 0x1000;  // in the record's part
+    g_extra.record = area + 0x200100, g_extra.first = area + 0x300000, g_extra.model = g_extra.first + 0x80, g_extra.second = area + 0x580000;  // 2.3 MB and 0.5 MB at most
+    g_own.file = g_motions + kPart / 2;
+    g_own.skeleton = area + 0x8000, g_own.held = area + 0x10000, g_heldSkeleton = area + 0x18000;
     return Hook(kDraw, reinterpret_cast<void*>(&HookDraw), reinterpret_cast<void**>(&g_draw)) &&
            Hook(kFindRecord, reinterpret_cast<void*>(&HookFindRecord), reinterpret_cast<void**>(&g_findRecord)) &&
            Hook(kMotionsOf, reinterpret_cast<void*>(&HookMotionsOf), reinterpret_cast<void**>(&g_motionsOf)) &&
@@ -359,8 +552,10 @@ void PartnerFrame(const Pose* partner, const Pose& mine, std::uint32_t nowMs) {
     const std::uint32_t room = Read<std::uint32_t>(Exe() + kWorld) << 16 | (Read<std::uint32_t>(Exe() + kRoom) & 0xFFFF);
     if (room != g_room || !Read<std::uintptr_t>(Exe() + kSoraActor) || (g_actor && !Alive())) {
         g_room = room;
+        OwnFrame(static_cast<Character>(mine.character), nowMs);
         return RoomClosed(nowMs);
     }
+    OwnFrame(static_cast<Character>(mine.character), nowMs);
     const bool here = partner && partner->field && mine.field && partner->world == mine.world && partner->room == mine.room;
     if (!here) {
         if (g_actor) Remove(!partner ? "not connected" : !mine.field ? "a scene here" : "they are somewhere else");
@@ -372,6 +567,8 @@ void PartnerFrame(const Pose* partner, const Pose& mine, std::uint32_t nowMs) {
     if (g_loaded != who && g_actor) return Remove("another character");
     if (g_step != Step::kLoaded || g_loaded != who) return LoadStep(who, nowMs);
     if (!g_actor) Spawn(*partner);
+    g_theyHold = partner->holds & 1;
+    BladeFrame(partner->blade, room, nowMs);
     if (g_actor) Drive(*partner);
 }
 

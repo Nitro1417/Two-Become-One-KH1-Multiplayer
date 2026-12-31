@@ -7,6 +7,7 @@
 // parent. The hips' height is scaled, then the whole body is set so that its lower foot is as high as his.
 // Matrices as the game keeps them: 4 rows, a point is a row on the left, row 3 is the place.
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -40,6 +41,8 @@ struct BodyMap {
     int feet[4], soraFeet[4];      // left and right ankle and toes
     int skirtFirst, skirtLast;     // this range hangs from the hips and is pushed by the thighs; -1 = no skirt
     int soraThighs[2];             // on -x, on +x
+    bool tail = false;             // his mer-form: he has no feet, so the hips are where his are, and `gone` and all below it is left out
+    int gone[2] = {-1, -1};
 };
 
 constexpr JointPair kKairiPairs[] = {
@@ -53,6 +56,7 @@ constexpr JointPair kKairiPairs[] = {
     {123, 223}, {124, 224}, {125, 225}, {128, 228}, {129, 229}, {130, 230},
     {35, 17}, {36, 18}, {39, 21}, {45, 24}, {17, 43}, {18, 44}, {21, 47}, {27, 50}};     // the legs
 
+constexpr int kKairiHand = 194;  // Sora's 100
 constexpr BodyMap kKairiMap = {293, 221, kKairiPairs, static_cast<int>(sizeof(kKairiPairs) / sizeof(JointPair)), 2, 2,
                                {39, 21, 45, 27}, {21, 47, 24, 50}, 4, 85, {17, 43}};
 
@@ -71,6 +75,33 @@ constexpr JointPair kRikuPairs[] = {
 
 constexpr BodyMap kRikuMap = {293, 227, kRikuPairs, static_cast<int>(sizeof(kRikuPairs) / sizeof(JointPair)), 2, 2,
                               {46, 15, 49, 18}, {21, 47, 24, 50}, 0, -1, {17, 43}};
+
+// Sora in Atlantica (xa_lm_0000): the same rest and the same order down to the fingertips, a tail (3..39) for the legs, and
+// fewer joints. So the pairs above serve there too: each of his joints by its number there, the legs' ones by none.
+constexpr int kMerJoints = 187, kFirstUpper = 40;
+constexpr int MerOf(int sora) {
+    constexpr JointPair same[] = {{2, 2}, {69, 41}, {70, 42}, {77, 45}, {90, 136}, {93, 139}, {94, 140}, {97, 143}, {100, 146},
+                                  {145, 86}, {146, 87}, {147, 88}, {150, 91}, {195, 48}, {198, 51}, {199, 52}, {202, 55}, {205, 58}};
+    for (const JointPair& s : same)
+        if (s.body == sora) return s.sora;
+    for (int side = 0; side < 2; ++side)  // the fingers: five of three joints, five numbers apart
+        for (int f = 0; f < 5; ++f)
+            if (const int first = (side ? 208 : 104) + 5 * f; sora >= first && sora < first + 3) return (side ? 61 : 150) + 5 * f + sora - first;
+    return -1;
+}
+template <std::size_t N>
+struct MerPairs {
+    JointPair pairs[N] {};
+    int count = 0;
+    constexpr explicit MerPairs(const JointPair (&from)[N]) {
+        for (const JointPair& p : from)
+            if (const int mer = MerOf(p.sora); mer >= 0) pairs[count++] = {p.body, static_cast<std::uint8_t>(mer)};
+    }
+};
+inline constexpr MerPairs kKairiMerPairs {kKairiPairs};
+inline constexpr MerPairs kRikuMerPairs {kRikuPairs};
+constexpr BodyMap kKairiMerMap = {kMerJoints, 221, kKairiMerPairs.pairs, kKairiMerPairs.count, 2, 2, {}, {}, 0, -1, {-1, -1}, true, {35, 17}};
+constexpr BodyMap kRikuMerMap = {kMerJoints, 227, kRikuMerPairs.pairs, kRikuMerPairs.count, 2, 2, {}, {}, 0, -1, {-1, -1}, true, {42, 11}};
 
 inline Matrix Mul(const Matrix& a, const Matrix& b) {
     Matrix r;
@@ -119,10 +150,20 @@ public:
     }
     bool Ready() const { return ready_; }
     int Count() const { return static_cast<int>(rest_.size()); }
+    int SoraCount() const { return map_.soraJoints; }
+    int SoraHips() const { return map_.soraHips; }
+    bool Tail() const { return map_.tail; }
+
+    // The height he stands at, by his lower foot: for a Sora who isn't in a room (the menu's).
+    float Ground(const Matrix* sora) const {
+        float ground = -1e9f;
+        for (int f : map_.soraFeet) ground = std::fmax(ground, sora[f].m[3][1] + soraRest_[f].m[3][1]);
+        return ground;
+    }
 
     // `sora`: his joints as they are now, in the room. `ground`: the height he stands at. The game's y goes down.
     void Apply(const Matrix* sora, float ground, Matrix* out) {
-        const float size = rest_[map_.hips].m[3][1] / soraRest_[map_.soraHips].m[3][1];
+        const float size = map_.tail ? 1.0f : rest_[map_.hips].m[3][1] / soraRest_[map_.soraHips].m[3][1];
         for (int i = 0; i < Count(); ++i) {
             const int p = parent_[i];
             if (from_[i] >= 0) turn_[i] = TurnOf(sora, from_[i]);
@@ -142,6 +183,15 @@ public:
                 }
             }
             out[i].m[3][3] = 1;
+        }
+        if (map_.tail) {
+            for (int i = 0; i < Count(); ++i) {
+                if (!Below(i, map_.gone[0]) && !Below(i, map_.gone[1])) continue;
+                Matrix none {};
+                for (int k = 0; k < 4; ++k) none.m[3][k] = out[map_.hips].m[3][k];
+                out[i] = none;
+            }
+            return;
         }
         const float shift = Lowest(out, rest_, map_.feet, ground) - size * Lowest(sora, soraRest_, map_.soraFeet, ground);
         for (int i = 0; i < Count(); ++i) out[i].m[3][1] += shift;
@@ -173,6 +223,12 @@ private:
         float low = 1e9f;
         for (int f : feet) low = std::fmin(low, ground - now[f].m[3][1] - rest[f].m[3][1]);
         return low;
+    }
+
+    bool Below(int joint, int top) const {
+        for (int i = joint; i >= 0; i = parent_[i])
+            if (i == top) return true;
+        return false;
     }
 
     bool IsLeg(int joint) const {

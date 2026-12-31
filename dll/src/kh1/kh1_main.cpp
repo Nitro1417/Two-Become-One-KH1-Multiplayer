@@ -17,6 +17,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 #include "../dll/common.hpp"
 #include "../dll/avatar_link.hpp"
@@ -59,10 +60,19 @@ bool KnownGame() {
     }
     for (const game::Function* f : {&game::kSpawn, &game::kRemove, &game::kPlayMotion, &game::kSetMotion, &game::kNextMotion, &game::kVariant, &game::kFindRecord,
                                     &game::kMotionsOf, &game::kHandleOf, &game::kQueueLoad, &game::kRelocate,
-                                    &game::kFixModelA, &game::kFixModelB, &game::kFixMotion, &game::kPackageOf, &game::kFromHandle, &game::kDraw, &game::kEnter,
-                                    &game::kLoadEnd, &game::kShowBox, &game::kSaveOpen, &game::kFindEntry, &game::kNew, &game::kPauseLoop})
+                                    &game::kFixModelA, &game::kFixModelB, &game::kFixMotion, &game::kPackageOf, &game::kFromHandle, &game::kDraw, &game::kEnter, &game::kLeaveParty, &game::kFoeOver, &game::kTakeOut,
+                                    &game::kLoadEnd, &game::kShowBox, &game::kSaveOpen, &game::kFindEntry, &game::kNew, &game::kPauseLoop, &game::kRunScripts, &game::kStartEvent, &game::kTrigger, &game::kGiveControls, &game::kSetOf, &game::kItemHeals, &game::kChangeMp, &game::kUseItem, &game::kItem, &game::kFillMenu, &game::kDrawCommand, &game::kWho, &game::kGaugePlace, &game::kGaugeFor, &game::kDrawFace, &game::kUpload, &game::kPartyHits, &game::kGetUp, &game::kPartyStep, &game::kChangeHp, &game::kTellRoom, &game::kFoeStep, &game::kActionStep, &game::kCast, &game::kEffectMake, &game::kWearWeapon, &game::kRefreshNumbers, &game::kBladeTextures, &game::kMeshTextures, &game::kEffectHeld, &game::kEffectBy, &game::kActorsStep, &game::kSummonPictures, &game::kEffectGone, &game::kMove, &game::kEffectOn, &game::kFreeScript, &game::kMakeHit, &game::kNewHit, &game::kNextHit, &game::kAreasOf, &game::kCanBeHit, &game::kExpOf, &game::kExpAt,
+                                    &game::kDropFromList, &game::kDropFromRow, &game::kTakeOrb, &game::kTakeBox, &game::kFoundInThing, &game::kScriptBag, &game::kScriptPockets, &game::kScriptReward, &game::kScriptMunny, &game::kScriptDrop, &game::kOpenChest, &game::kChestIsOpen, &game::kChestSetOpen, &game::kGiveItem, &game::kGiveGummi, &game::kGiveAbility, &game::kAddMunny, &game::kMunnyCounter, &game::kFoundLine, &game::kDrawFound, &game::kPickupSound, &game::kHandsAt, &game::kUnit, &game::kRandom, &game::kFadeAway, &game::kBreakDrops, &game::kThingGone, &game::kPuff, &game::kHandOver, &game::kNearThing, &game::kFadeOut, &game::kAppendText, &game::kOpenBox, &game::kShopChosenFor, &game::kShopBuy,
+                                    &game::kConfigScreen, &game::kConfigHelp, &game::kGetSetting, &game::kSetSetting, &game::kMenuText, &game::kConfigActive, &game::kConfigBox, &game::kConfigBar, &game::kConfigArrow, &game::kMenuSound, &game::kTitleStep, &game::kCircleConfirms, &game::kOverOpen, &game::kOverMenu, &game::kOverList, &game::kCopyBack, &game::kCopyMake})
         if (!SameCode(*f)) return false;
     return true;
+}
+
+// The launcher writes kh1coop.ini anew at every PLAY; what the player chose in the game stands beside it.
+std::wstring PlayerIni() {
+    std::wstring path = g_ini;
+    const size_t dot = path.rfind(L'.');
+    return path.substr(0, dot) + L"_player.ini";
 }
 
 // With START=launcher a KH1 started from Steam is the plain game with the player's own saves. PLAY leaves kh1coop.start
@@ -116,6 +126,22 @@ LONG CALLBACK LogFault(EXCEPTION_POINTERS* e) {
     Log("fault: %s+0x%llX touched 0x%llX (frame %llu)", file ? file + 1 : name,
         static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(r.ExceptionAddress) - reinterpret_cast<std::uintptr_t>(m)),
         r.NumberParameters > 1 ? static_cast<unsigned long long>(r.ExceptionInformation[1]) : 0ull, g_frame);
+    const CONTEXT& c = *e->ContextRecord;
+    Log("fault: ax %llX bx %llX cx %llX dx %llX si %llX di %llX bp %llX sp %llX, r8 %llX %llX %llX %llX, r12 %llX %llX %llX %llX", c.Rax, c.Rbx, c.Rcx, c.Rdx,
+        c.Rsi, c.Rdi, c.Rbp, c.Rsp, c.R8, c.R9, c.R10, c.R11, c.R12, c.R13, c.R14, c.R15);
+    // Who called: whatever on the stack points into the game's code or ours.
+    char from[256] = {};
+    int n = 0;
+    const auto mine = reinterpret_cast<std::uintptr_t>(g_self);
+    MEMORY_BASIC_INFORMATION stack {};
+    VirtualQuery(reinterpret_cast<void*>(e->ContextRecord->Rsp), &stack, sizeof(stack));
+    const std::uintptr_t end = reinterpret_cast<std::uintptr_t>(stack.BaseAddress) + stack.RegionSize;
+    for (std::uintptr_t at = e->ContextRecord->Rsp & ~7ull; at + 8 <= end && n < 200; at += 8) {
+        const auto v = Read<std::uintptr_t>(at);
+        if (v > g_exe + 0x1000 && v < g_exe + 0x3AE000) n += std::snprintf(from + n, sizeof(from) - n, " %llX", static_cast<unsigned long long>(v - g_exe));
+        else if (v > mine + 0x1000 && v < mine + 0x60000) n += std::snprintf(from + n, sizeof(from) - n, " ours+%llX", static_cast<unsigned long long>(v - mine));
+    }
+    Log("fault: came from%s", from);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -154,8 +180,16 @@ bool Setting(const char* key, char* out, unsigned size) {
     wchar_t name[64], value[256];
     out[0] = 0;
     MultiByteToWideChar(CP_UTF8, 0, key, -1, name, 64);
-    if (!GetPrivateProfileStringW(L"kh1coop", name, L"", value, 256, g_ini)) return false;
+    if (!GetPrivateProfileStringW(L"player", name, L"", value, 256, PlayerIni().c_str()) &&
+        !GetPrivateProfileStringW(L"kh1coop", name, L"", value, 256, g_ini)) return false;
     return WideCharToMultiByte(CP_UTF8, 0, value, -1, out, static_cast<int>(size), nullptr, nullptr) > 0 && out[0];
+}
+
+void KeepSetting(const char* key, const char* value) {
+    wchar_t name[64], text[64];
+    MultiByteToWideChar(CP_UTF8, 0, key, -1, name, 64);
+    MultiByteToWideChar(CP_UTF8, 0, value, -1, text, 64);
+    if (!WritePrivateProfileStringW(L"player", name, text, PlayerIni().c_str())) Log("settings: %s could not be kept (error %lu)", key, GetLastError());
 }
 
 bool Hook(const game::Function& f, void* detour, void** original) {
@@ -186,6 +220,8 @@ Pose LocalPose(std::uint32_t nowMs) {
     p.mp = static_cast<std::uint16_t>(hp[2]), p.maxMp = static_cast<std::uint16_t>(hp[3]);
     RoamPlace(&p, nowMs);
     PausePlace(&p);
+    StoryPlace(&p);
+    FightPlace(&p);
     const auto sora = Read<std::uintptr_t>(g_exe + game::kSoraActor);
     const std::uintptr_t first = g_exe + game::kActors;
     if (sora < first || sora >= first + static_cast<std::uintptr_t>(game::kActorCount) * game::kActorSize ||
@@ -193,7 +229,7 @@ Pose LocalPose(std::uint32_t nowMs) {
         return p;
     if (Read<std::uint32_t>(sora + game::kStatus) & game::kBattleBit) p.flags |= kBattle;
     if (Read<std::uint32_t>(sora) & 0x4000 || !Read<std::uint32_t>(sora + game::kHeld)) p.flags |= kPlainHands;
-    p.field = !Read<std::uint32_t>(g_exe + game::kInCutscene) && !Read<std::uint32_t>(g_exe + game::kInGummi);
+    p.field = (!Read<std::uint32_t>(g_exe + game::kInCutscene) || ChestOpens()) && !Read<std::uint32_t>(g_exe + game::kInGummi);
     p.x = Read<float>(sora + game::kPos);
     p.y = Read<float>(sora + game::kPos + 4);
     p.z = Read<float>(sora + game::kPos + 8);
@@ -205,6 +241,9 @@ Pose LocalPose(std::uint32_t nowMs) {
     lastTime = time;
     p.motion = static_cast<std::uint16_t>(motion < kMotionSlots ? motion : 0);
     p.motionCount = count;
+    p.holds = static_cast<std::uint8_t>((Holds() ? 1 : 0) | (Read<std::uint32_t>(sora + game::kAilments) & game::kWind ? 2 : 0) |
+                                        (Read<std::uint32_t>(sora + game::kMoveState) == game::kInFlight ? 4 : 0));
+    p.blade = BladeOurs();
     return p;
 }
 
@@ -241,7 +280,8 @@ extern "C" __declspec(dllexport) void OnInit(const wchar_t* modFolder) {
         return Log("co-op is OFF: the game plays as normal");
     }
     BackgroundInit();
-    PathNextTo(GetModuleHandleW(nullptr), L"kh1coop.ini", g_ini);
+    // KH1COOP_INI: another settings file, so that two copies on one PC can be tested against each other.
+    if (!GetEnvironmentVariableW(L"KH1COOP_INI", g_ini, MAX_PATH)) PathNextTo(GetModuleHandleW(nullptr), L"kh1coop.ini", g_ini);
     if (!StartedForCoop()) {
         WakeReForm();
         g_exe = 0;
@@ -255,14 +295,17 @@ extern "C" __declspec(dllexport) void OnInit(const wchar_t* modFolder) {
     const Character chosen = _stricmp(who, "kairi") == 0 ? Character::kKairi : Character::kRiku;
     g_character = host && !g_solo ? Character::kSora : chosen;
     AddVectoredExceptionHandler(0, LogFault);
+    AchievementsInit();
     g_partner = PartnerInit();
     if (!g_partner) Log("partner: OFF: the other player can't be shown");
     RoamInit(g_solo != 0);
     PauseInit();
+    StoryInit(g_solo != 0);
     ScreenInit();
+    if (!g_solo) DiagInit();
     SaveInit(!g_solo);
     if (g_solo) Log("SOLO_TEST: a copy of you follows, nothing is connected");
-    else LinkInit(g_character, host);
+    else LinkInit(g_character, host), FightInit(false), CastInit(), LimitInit(), BladeInit(), SummonInit(), DropsInit(), ShopInit(), ConfigInit(), TitleInit(), OverInit(), DownInit(), TargetInit(), GaugeInit(), FaceInit();
     WakeReForm();
 }
 
@@ -276,8 +319,10 @@ void kh1coop::FrameWork() {
     else LinkFrame(mine, now), there = LinkPartner(now, &partner);
     if (g_partner) PartnerFrame(there ? &partner : nullptr, mine, now);
     RoamFrame(g_solo ? nullptr : LinkNewest(), mine, now);
+    StoryFrame(mine, now);
+    if (!g_solo) FloatFrame(mine, now), DownFrame(mine, now), FightFrame(mine, now), CastFrame(mine, now), LimitFrame(mine, now), SummonFrame(mine, now), DropsFrame(mine), GearFrame(mine, now), GaugeFrame(), OwnFace(g_character), OwnName(g_character);
     PauseFrame(g_solo ? nullptr : LinkNewest(), mine);
-    if (!g_solo) WatchFrame(now);
+    if (!g_solo) TitleFrame(now), OverFrame(mine, now), WatchFrame(now), DiagFrame(mine, now);
     // One line at the start (the launcher waits for it) and one whenever we go somewhere else.
     static std::uint32_t last = ~0u;
     const std::uint32_t place = static_cast<std::uint32_t>(mine.field) << 16 | mine.world << 8 | mine.room;

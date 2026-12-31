@@ -449,12 +449,37 @@ int main(int argc, char** argv) {
         was = now;
         Sleep(16);
     }
+    // Whom an enemy goes for, by the game's own choice: ours stands there to be found like one of the party.
+    int picks = 0;
+    if (was) {
+        const std::uintptr_t foe = sora + (kActorCount - 1) * kActorSize;
+        std::uintptr_t ours = 0;
+        for (int a = 1; a < kActorCount - 1; ++a)
+            if ((At<std::uint32_t>(sora + a * kActorSize + kStatus) & 3) == 1) ours = sora + a * kActorSize;
+        game(0x28DD50);  // the lists such a choice is made on
+        std::memset(reinterpret_cast<void*>(foe), 0, kActorSize);
+        At<std::uint32_t>(foe + kStatus) = 1 | kTeamFoe, At<std::uint32_t>(foe) = 0x8000;
+        std::printf("theirs as made: flags %X, status %X\n", At<std::uint32_t>(ours), At<std::uint32_t>(ours + kStatus));
+        // What the fights keep set while both are in a room (kh1_fight.cpp), and Sora has as ever.
+        for (const std::uintptr_t a : {sora, ours}) At<std::uint32_t>(a + kStatus) = (At<std::uint32_t>(a + kStatus) & ~kTeamBits) | kTeamParty, At<std::uint32_t>(a) |= 0x8000;
+        At<float>(sora + kPos) = 0, At<float>(ours + kPos) = 1000;
+        for (const std::uintptr_t a : {sora, ours, foe}) At<float>(a + kPos + 4) = At<float>(a + kPos + 8) = 0;
+        const int nearest[4] = {100, 0, 0, 0}, farthest[4] = {0, 0, 100, 0};
+        const auto pick = [&](float x, const int* how) {
+            At<float>(foe + kPos) = x;
+            return reinterpret_cast<std::uintptr_t (*)(std::uintptr_t, const int*, float, int)>(g_exe + kPickTarget.at)(foe, how, 5000.0f, 99);
+        };
+        picks = (pick(100, nearest) == sora) + (pick(900, nearest) == ours) + (pick(100, farthest) == ours) + (pick(900, farthest) == sora);
+        At<std::uint32_t>(ours + kAilments) = kKnockedOut;
+        picks += (pick(900, nearest) == sora);
+        std::printf("an enemy picks the nearer of the two, and nobody knocked out: %d of 5\n", picks);
+    }
     std::printf("partner: %d spawns, stood %d frames, moved %d, %d motion changes, animated %d, drawn %d\n", spawns, stood, moved, motions, played, drawn);
     std::printf("went from battle stance to standing easy %d times\n", relaxed);
     std::printf("the motions moved it by up to %.2f from where we put it; slots played:", drift);
     for (int i = 0; i < 352; ++i) if (slots[i]) std::printf(" 0x%X", i);
     std::puts("");
-    const bool ok = spawns >= 2 && moved > 60 && motions > 2 && played > 60 && drawn > 60 && relaxed > 0;
+    const bool ok = spawns >= 2 && moved > 60 && motions > 2 && played > 60 && drawn > 60 && relaxed > 0 && picks == 5;
     std::puts(ok ? "PASS" : "FAILED");
     std::fflush(stdout);
     TerminateProcess(GetCurrentProcess(), ok ? 0 : 1);  // the mapped exe's own exit code must not run

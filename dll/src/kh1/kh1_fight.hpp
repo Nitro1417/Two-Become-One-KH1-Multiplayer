@@ -1,0 +1,281 @@
+#pragma once
+// KH1 co-op: one set of enemies for two players in the same room. The game that runs the room says where its enemies are and
+// what they do; the other one's follow it. Pure logic, no game reads: tests/kh1_fight_test.cpp. The game's side: kh1_fight.cpp.
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <map>
+
+#include "kh1_proto.hpp"
+
+namespace kh1coop {
+
+constexpr std::uint32_t kFoeMagic = 0x4631484B, kHitMagic = 0x4831484B;  // "KH1F", "KH1H"
+constexpr std::uint8_t kMateOut = 0x20;  // Foe::state of Donald or Goofy: a boss has taken them out of the fight
+constexpr std::uint8_t kFoeDead = 1, kFoeSlow = 0x80;                       // Foe::state: no HP left; their game is in slow motion
+constexpr std::uint32_t kAtPlayer = 0, kExpGift = 1, kHealGift = 2, kMpGift = 3, kRoomWord = 4,
+                        kDropped = 5, kTaken = 6, kChestNews = 7, kBought = 8, kBroken = 9, kSceneGave = 10, kCastNews = 11;  // Hit::target when it isn't an enemy
+constexpr int kFoesInPacket = 32, kHitsInPacket = 6;
+
+#pragma pack(push, 1)
+struct Foe {
+    std::uint32_t id;         // of its placement record: the same in both games
+    std::uint8_t gen;         // which one of those who came out of that record; never 0
+    std::uint8_t state;       // kFoeDead, kFoeSlow; the rest: who it is, for one of Sora's party (1 Donald...), 0 = an enemy
+    std::uint16_t motion;
+    std::uint8_t motionCount, shown;  // shown: Shown()
+    std::uint16_t hp, maxHp;
+    float x, y, z;
+    std::int16_t yaw;         // 1/10000
+    std::uint16_t hitType;    // of the last hit it took
+    std::uint8_t mp, maxMp;   // one of the party's
+};
+struct FoePacket {
+    std::uint32_t magic;
+    std::uint16_t version;
+    std::uint8_t world, room;
+    std::uint32_t timeMs;
+    std::uint8_t count;
+    Foe foes[kFoesInPacket];
+};
+struct Hit {
+    std::uint16_t number;
+    std::uint8_t gen;
+    std::uint32_t target, from;  // an enemy's id, or kAtPlayer...; from: the enemy's id, 0 = none
+    std::int32_t damage;         // or the EXP
+    std::uint32_t type;
+    float way[3];
+    std::uint8_t attack[0x80];   // what the attack was made from: enemies look things up in it
+};
+struct HitPacket {
+    std::uint32_t magic;
+    std::uint16_t version;
+    std::uint8_t world, room;
+    std::uint32_t life, heardLife;  // of this run of the game; whose `heard` is
+    std::uint16_t heard;            // the last hit of theirs we have
+    std::uint8_t count;
+    Hit hits[kHitsInPacket];
+};
+#pragma pack(pop)
+constexpr int kFoeHead = sizeof(FoePacket) - sizeof(FoePacket::foes), kHitHead = sizeof(HitPacket) - sizeof(HitPacket::hits);
+static_assert(sizeof(FoePacket) <= 1200 && sizeof(HitPacket) <= 1200);
+
+// Of an actor's first field: the lowest two bits, 0x40 (can't be hit) and 0x200. The last two go for bosses' parts only.
+inline std::uint8_t Shown(std::uint32_t flags) {
+    return static_cast<std::uint8_t>((flags & 3) | (flags & 0x40 ? 4 : 0) | (flags & 0x200 ? 8 : 0));
+}
+inline std::uint32_t WithShown(std::uint32_t flags, std::uint8_t shown, bool boss) {
+    flags = (flags & ~3u) | (shown & 3u);
+    return boss ? (flags & ~0x240u) | (shown & 4 ? 0x40u : 0) | (shown & 8 ? 0x200u : 0) : flags;
+}
+
+inline int Mate(const Foe& f) { return (f.state & ~(kFoeSlow | kMateOut)) >> 1; }
+inline bool Valid(const Foe& f) {
+    return f.id >> 16 == 3 && f.gen && f.motion < 0x400 && std::isfinite(f.x) && std::isfinite(f.y) && std::isfinite(f.z) &&
+           std::fabs(f.x) < 1e6f && std::fabs(f.y) < 1e6f && std::fabs(f.z) < 1e6f;
+}
+inline bool Valid(const Hit& h) {
+    return std::isfinite(h.way[0]) && std::isfinite(h.way[1]) && std::isfinite(h.way[2]) && h.damage > -10000 && h.damage < 1000000 &&
+           std::fabs(h.way[0]) < 100 && std::fabs(h.way[1]) < 100 && std::fabs(h.way[2]) < 100;
+}
+
+// The numbers the game knows its characters by: 300 to 350 are Heartless, from 400 on it is bosses (read from every room's
+// placements). Not one: the sharks, the Queen's cards, the Shadow Soras of the ship, Pinocchio inside Parasite Cage. One of the
+// others: Oogie's Behemoth and the one behind the Keyhole.
+inline bool IsBoss(int who) {
+    if (who == 325 || who == 329) return true;
+    return who >= 400 && who < 600 && who != 510 && who != 528 && who != 533 && who != 534 && who != 537;
+}
+
+// What an enemy tells the room ("I am beaten"): the room's script waits for it and goes on with the story. The game that runs
+// the enemies passes it on; the copy here may say the same, before or after. The room is to hear it once.
+class RoomWords {
+public:
+    bool Ours(int a, int b) { return Once(a, b, 1); }     // the room may hear it from our own enemy
+    bool Theirs(int a, int b) { return Once(a, b, -1); }  // ... from the other game
+    void Clear() { ahead_.clear(); }
+
+private:
+    bool Once(int a, int b, int side) {
+        int& n = ahead_[{a, b}];  // how often one side has said it more often than the other: > 0 ours, < 0 theirs
+        const bool news = n * side >= 0;
+        n += side;
+        return news;
+    }
+    std::map<std::pair<int, int>, int> ahead_;
+};
+
+// A boss fight lasts while a boss stands, and then for as long as the battle goes on (one that is away between two phases).
+class BossFight {
+public:
+    static constexpr std::uint32_t kAwayMs = 1000;
+    bool Frame(int place, bool boss, bool battle, std::uint32_t nowMs) {
+        if (place != place_) place_ = place, on_ = false;
+        if (place < 0) return on_ = false;
+        if (boss) on_ = true, seen_ = nowMs;
+        else if (on_ && !battle && nowMs - seen_ > kAwayMs) on_ = false;
+        return on_;
+    }
+
+private:
+    int place_ = -1;
+    bool on_ = false;
+    std::uint32_t seen_ = 0;
+};
+
+// Who runs the enemies of a room both are in: whoever was there first, so a fight one walks into goes on as it was, and when
+// they leave, the other one's game goes on with it. Both at once: the host.
+class RoomRun {
+public:
+    // place, peerPlace: world << 8 | room, -1 = not in a room. peerRuns: they say they run theirs.
+    bool Frame(bool host, int place, int peerPlace, bool peerRuns) {
+        const bool together = place >= 0 && place == peerPlace;
+        if (place != place_) runs_ = !together || (!peerRuns && host);
+        else if (!together) runs_ = true;
+        else if (runs_ && peerRuns) runs_ = host;
+        else if (!runs_ && !peerRuns && host) runs_ = true;
+        place_ = place, together_ = together;
+        return runs_ = runs_ && place >= 0;
+    }
+    bool Runs() const { return runs_; }
+    bool Follows() const { return together_ && !runs_; }
+    bool Together() const { return together_; }
+
+private:
+    int place_ = -1;
+    bool runs_ = false, together_ = false;
+};
+
+// Hits must neither get lost nor count twice: each is sent until the other game has heard of it.
+class HitLine {
+public:
+    explicit HitLine(std::uint32_t life) : life_(life) {}
+    void Add(Hit h) {
+        if (out_.size() >= 64) return;
+        h.number = ++last_;
+        out_.push_back(h);
+    }
+    int Fill(HitPacket* p) const {  // the packet's size
+        p->life = life_, p->heardLife = theirLife_, p->heard = heard_;
+        p->count = 0;
+        for (const Hit& h : out_) {
+            if (p->count == kHitsInPacket) break;
+            p->hits[p->count++] = h;
+        }
+        return kHitHead + p->count * static_cast<int>(sizeof(Hit));
+    }
+    template <typename F>
+    void Hear(const HitPacket& p, F take) {
+        if (p.life != theirLife_) theirLife_ = p.life, heard_ = 0, any_ = false;
+        if (p.heardLife == life_)
+            while (!out_.empty() && static_cast<std::int16_t>(out_.front().number - p.heard) <= 0) out_.pop_front();
+        for (int i = 0; i < p.count && i < kHitsInPacket; ++i) {
+            if (any_ && static_cast<std::int16_t>(p.hits[i].number - heard_) <= 0) continue;
+            heard_ = p.hits[i].number, any_ = true;
+            take(p.hits[i]);
+        }
+    }
+    bool Empty() const { return out_.empty(); }
+    void Forget() { out_.clear(); }
+
+private:
+    std::uint32_t life_, theirLife_ = 0;
+    std::uint16_t last_ = 0, heard_ = 0;
+    bool any_ = false;
+    std::deque<Hit> out_;
+};
+
+// What the other game says of its enemies, shown kDelayMs late so an uneven stream still moves evenly (as PoseBuffer).
+class FoeBuffer {
+public:
+    static constexpr std::uint32_t kDelayMs = PoseBuffer::kDelayMs, kGoneMs = 300;
+    static constexpr float kJump = 400.0f;
+
+    void Clear() { all_.clear(), any_ = false; }
+    void Push(const FoePacket& p, std::uint32_t nowMs) {
+        const std::int32_t offset = static_cast<std::int32_t>(nowMs - p.timeMs);
+        if (any_ && std::abs(static_cast<std::int32_t>(p.timeMs - newest_)) > 10000) Clear();
+        if (!any_ || offset - offset_ < 0) offset_ = offset;
+        else if (offset - offset_ > 0 && ++sinceMin_ >= 60) ++offset_, sinceMin_ = 0;
+        if (!any_ || static_cast<std::int32_t>(p.timeMs - newest_) > 0) newest_ = p.timeMs;
+        any_ = true;
+        for (int i = 0; i < p.count && i < kFoesInPacket; ++i) {
+            if (!Valid(p.foes[i])) continue;
+            Line& l = all_[p.foes[i].id];
+            if (l.n && static_cast<std::int32_t>(p.timeMs - l.At(l.n - 1).t) <= 0) continue;
+            if (l.n && l.At(l.n - 1).f.gen != p.foes[i].gen) l.n = 0;  // another one
+            l.s[l.head = (l.head + 1) % kKept] = {p.timeMs, p.foes[i]};
+            l.n = l.n < kKept ? l.n + 1 : kKept;
+        }
+    }
+    // f(foe) for each that is there, as it should look now.
+    template <typename F>
+    void Each(std::uint32_t nowMs, F f) {
+        const std::uint32_t t = nowMs - static_cast<std::uint32_t>(offset_) - kDelayMs;
+        for (auto it = all_.begin(); it != all_.end();) {
+            Line& l = it->second;
+            if (static_cast<std::int32_t>(newest_ - l.At(l.n - 1).t) > static_cast<std::int32_t>(kGoneMs)) {
+                it = all_.erase(it);
+                continue;
+            }
+            f(l.Show(t));
+            ++it;
+        }
+    }
+    bool Any() const { return any_; }
+
+private:
+    static constexpr int kKept = 24;
+    struct Sample { std::uint32_t t; Foe f; };
+    struct Line {
+        std::array<Sample, kKept> s {};
+        int head = 0, n = 0;
+        const Sample& At(int i) const { return s[(head + 1 - n + i + 2 * kKept) % kKept]; }  // 0 = the oldest
+        Foe Show(std::uint32_t t) const {
+            for (int i = n - 1; i >= 0; --i) {
+                const Sample& a = At(i);
+                if (static_cast<std::int32_t>(t - a.t) < 0 && i) continue;
+                if (i == n - 1 || static_cast<std::int32_t>(t - a.t) <= 0) return a.f;
+                const Sample& b = At(i + 1);
+                Foe out = a.f;
+                const float dx = b.f.x - a.f.x, dy = b.f.y - a.f.y, dz = b.f.z - a.f.z;
+                if (dx * dx + dy * dy + dz * dz > kJump * kJump) return out;
+                const float k = static_cast<float>(t - a.t) / static_cast<float>(b.t - a.t);
+                out.x += dx * k, out.y += dy * k, out.z += dz * k;
+                out.yaw = static_cast<std::int16_t>(WrapAngle((a.f.yaw + WrapAngle((b.f.yaw - a.f.yaw) / 10000.0f) * 10000.0f * k) / 10000.0f) * 10000.0f);
+                return out;
+            }
+            return At(0).f;
+        }
+    };
+    std::map<std::uint32_t, Line> all_;
+    std::uint32_t newest_ = 0;
+    std::int32_t offset_ = 0;
+    int sinceMin_ = 0;
+    bool any_ = false;
+};
+
+// EXP we have yet to get. Continue takes back all we got since the room was entered, when the game copied the save: what came
+// from the other player's fights elsewhere is owed again. A fight in this very room starts again with it.
+class OwedExp {
+public:
+    void Add(int exp, bool here) { (here ? here_ : away_) += exp; }
+    bool Any() const { return away_ + here_ > 0; }
+    int Pay() {
+        const int all = away_ + here_;
+        return paid_ += away_, away_ = here_ = 0, all;
+    }
+    void Copied() { paid_ = 0; }
+    int Continued() {
+        const int again = paid_;
+        return away_ += again, paid_ = here_ = 0, again;
+    }
+    void Clear() { away_ = here_ = paid_ = 0; }
+
+private:
+    int away_ = 0, here_ = 0, paid_ = 0;
+};
+
+}  // namespace kh1coop

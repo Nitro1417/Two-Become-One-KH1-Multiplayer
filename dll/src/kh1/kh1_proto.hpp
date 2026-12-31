@@ -8,7 +8,7 @@
 namespace kh1coop {
 
 constexpr std::uint32_t kPoseMagic = 0x5031484B;  // "KH1P"
-constexpr std::uint16_t kVersion = 4;             // raised when Pose changes: both players need the same
+constexpr std::uint16_t kVersion = 14;            // raised when Pose changes: both players need the same
 constexpr int kMotionSlots = 352;                 // a .mset's slot table
 
 enum class Character : std::uint8_t { kSora, kRiku, kKairi, kCount };
@@ -21,6 +21,7 @@ constexpr std::uint8_t kAtEvent = 8;   // a scene has been running for a while
 constexpr std::uint8_t kBattle = 16;   // in battle stance: another way to stand, walk and run in the same slot
 constexpr std::uint8_t kPlainHands = 32;  // the other thing the game chooses such a variant by (Variant in kh1_game.hpp)
 constexpr std::uint8_t kPaused = 64;      // the game's PAUSE is up
+constexpr std::uint8_t kRuns = 128;       // this game runs the enemies of its room (RoomRun in kh1_fight.hpp)
 constexpr std::uint8_t kNoEntrance = 0xFF;
 
 #pragma pack(push, 1)
@@ -38,7 +39,19 @@ struct Pose {
     std::uint16_t hp, maxHp, mp, maxMp;
     std::uint8_t entrance;    // of `room`, in its world's table
     std::uint8_t pauseCount;  // goes up when this player pauses or goes on themselves (PauseShare)
+    std::uint8_t set;         // which version of the room
+    std::uint8_t event;       // the story scene running, 0 = none (SceneShare in kh1_story.hpp)
+    std::uint8_t eventCount, eventPlaces;
+    std::uint8_t skips;       // goes up when the host skips a scene
+    std::uint32_t talk;       // who or what it was started at, 0 = nothing
+    std::uint8_t defence;     // Sora's, for what enemies do to them in the other game
+    std::uint8_t enemyHp;     // 1 to 3: the host's Enemy HP
+    std::uint8_t holds;       // bit 0: the Keyblade is out; bit 1: Aero blows around them; bit 2: hovers (flying, swimming)
+    std::uint8_t blade;       // which Keyblade they wear, from 1; 0 = none
     char name[21];
+    std::uint16_t number;     // of this pose: a gap is a lost one (LinkMeter)
+    std::uint32_t echoMs;     // the newest timeMs heard from the other game, 0 = none, and how long ago that was
+    std::uint16_t heldMs;
 };
 #pragma pack(pop)
 
@@ -57,15 +70,81 @@ inline float WrapAngle(float a) {
     return a < 0 ? a + kPi : a - kPi;
 }
 
+// How good the connection is, for the F3 panel: from the poses alone, no packet of its own.
+class LinkMeter {
+public:
+    static constexpr int kSamples = 20;
+    static constexpr std::uint32_t kSampleMs = 250;  // loss: over the last five seconds
+
+    void Say(Pose* mine, std::uint32_t nowMs) {
+        mine->number = ++said_;
+        const std::uint32_t held = nowMs - theirAt_;
+        const bool fresh = any_ && held < 2000;
+        mine->echoMs = fresh ? theirMs_ : 0, mine->heldMs = static_cast<std::uint16_t>(fresh ? held : 0);
+    }
+    void Heard(const Pose& p, std::uint32_t nowMs) {
+        const int step = static_cast<std::int16_t>(p.number - last_);
+        if (any_ && step <= 0 && step > -100) return void(++late_);
+        if (!any_ || step < 0 || step > 1000) {  // the first one, or their game was started again
+            Clear();
+        } else {
+            missed_ += step - 1;
+            const std::int32_t uneven = static_cast<std::int32_t>((nowMs - p.timeMs) - (theirAt_ - theirMs_));
+            jitter_ += (std::fabs(static_cast<float>(uneven)) - jitter_) / 16;
+        }
+        any_ = true, ++got_, last_ = p.number, theirMs_ = p.timeMs, theirAt_ = nowMs;
+        const std::uint32_t round = nowMs - p.echoMs - p.heldMs;
+        if (!p.echoMs || round > 10000) return;
+        ping_ = ping_ < 0 ? static_cast<float>(round) : ping_ + (static_cast<float>(round) - ping_) / 16;
+    }
+    void Frame(std::uint32_t nowMs) {
+        if (count_ && nowMs - sampleAt_ < kSampleMs) return;
+        sampleAt_ = nowMs;
+        samples_[next_] = {got_, missed_, said_};
+        next_ = (next_ + 1) % kSamples;
+        if (count_ < kSamples) ++count_;
+    }
+    void Clear() { any_ = false, got_ = missed_ = late_ = 0, count_ = next_ = 0, jitter_ = 0, ping_ = -1; }
+
+    int Ping() const { return ping_ < 0 ? -1 : static_cast<int>(ping_ + 0.5f); }  // -1 = not known yet
+    int Jitter() const { return static_cast<int>(jitter_ + 0.5f); }
+    std::uint32_t Late() const { return late_; }
+    float Loss() const {  // in percent
+        const Sample& old = Old();
+        const std::uint32_t got = got_ - old.got, missed = missed_ - old.missed;
+        return got + missed ? 100.0f * missed / (got + missed) : 0.0f;
+    }
+    int In() const { return PerSecond(got_ - Old().got); }  // poses a second
+    int Out() const { return PerSecond(static_cast<std::uint16_t>(said_ - Old().said)); }
+
+private:
+    struct Sample {
+        std::uint32_t got, missed;
+        std::uint16_t said;
+    };
+    Sample Old() const { return count_ ? samples_[(next_ + kSamples - count_) % kSamples] : Sample {got_, missed_, said_}; }
+    int PerSecond(std::uint32_t n) const { return count_ > 1 ? static_cast<int>(n * 1000 / ((count_ - 1) * kSampleMs)) : 0; }
+
+    bool any_ = false;
+    std::uint16_t said_ = 0, last_ = 0;
+    std::uint32_t theirMs_ = 0, theirAt_ = 0, got_ = 0, missed_ = 0, late_ = 0, sampleAt_ = 0;
+    int count_ = 0, next_ = 0;
+    float jitter_ = 0, ping_ = -1;
+    Sample samples_[kSamples] = {};
+};
+
 // The end of a room load: both games leave the black screen together when they load the same room. Each asks this for
 // itself; neither is the leader. `peer` = the last thing heard of the other game, null = never or not connected.
 class LoadWait {
 public:
-    static constexpr std::uint32_t kLongestMs = 5000, kSilentMs = 2000;  // as in the KH2 mod
-    bool Holds(const Pose* peer, std::uint32_t peerAgeMs, std::uint8_t world, std::uint8_t room, std::uint32_t nowMs) {
+    static constexpr std::uint32_t kLongestMs = 5000, kSilentMs = 2000;
+    static constexpr std::uint32_t kSceneMs = 30000, kDiveMs = 300000;  // patience: still in the scene we came from; in the Dive  // as in the KH2 mod
+    bool Holds(const Pose* peer, std::uint32_t peerAgeMs, std::uint8_t world, std::uint8_t room, std::uint32_t nowMs,
+               std::uint32_t patienceMs = 0) {  // they aren't here yet but will come: wait this long for them
         if (!waiting_) waiting_ = true, since_ = nowMs, over_ = false;
         if (!over_)
             why_ = !peer || peerAgeMs >= kSilentMs                                                ? "nobody to wait for"
+                 : nowMs - since_ < patienceMs                                                    ? nullptr
                  : !(peer->flags & kLoadingNow) || peer->world != world || peer->room != room     ? "they aren't loading this room"
                  : peer->flags & kLoadDone                                                        ? "both are ready"
                  : nowMs - since_ >= kLongestMs                                                   ? "they take too long"
@@ -130,6 +209,21 @@ private:
     State state_ = kNever;
 };
 
+// The other player went down in our room: said once each time.
+class WentDown {
+public:
+    bool Frame(const Pose* peer, const Pose& mine) {
+        const bool here = peer && peer->field && mine.field && peer->world == mine.world && peer->room == mine.room;
+        if (!here) return stood_ = false;
+        const bool fell = stood_ && !peer->hp;
+        stood_ = peer->hp > 0;
+        return fell && mine.hp > 0;  // both: that is a Game Over
+    }
+
+private:
+    bool stood_ = false;
+};
+
 // Two players who come out of the same door stand in each other. For a moment after either appears, each goes half of what
 // is missing to kClear, kClear in all at most (the KH2 mod's spawn_step.cpp). Gives the step for this frame.
 class StepApart {
@@ -175,7 +269,8 @@ inline void GameText(const char* in, std::uint8_t* out, int size) {
     for (; *in && n < size - 1; ++in) {
         const char c = *in;
         const int code = c == ' ' || c == '_' ? 0x01 : c >= '0' && c <= '9' ? 0x21 + c - '0' : c >= 'A' && c <= 'Z' ? 0x2B + c - 'A'
-                       : c >= 'a' && c <= 'z' ? 0x45 + c - 'a' : c == '!' ? 0x5F : c == '?' ? 0x60 : c == '.' ? 0x68 : 0;
+                       : c >= 'a' && c <= 'z' ? 0x45 + c - 'a' : c == '!' ? 0x5F : c == '?' ? 0x60 : c == '.' ? 0x68 : c == '%' ? 0x62
+                       : c == ',' ? 0x69 : c == ':' ? 0x6B : c == '-' ? 0x6E : c == '\'' ? 0x71 : c == '(' ? 0x76 : c == ')' ? 0x77 : 0;
         if (code) out[n++] = static_cast<std::uint8_t>(code);
     }
     out[n] = 0;

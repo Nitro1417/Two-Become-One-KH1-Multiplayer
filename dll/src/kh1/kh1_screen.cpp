@@ -42,8 +42,8 @@ void Tick() {
     SetLayeredWindowAttributes(g_panel, 0, static_cast<BYTE>(alpha), LWA_ALPHA);
     POINT at {0, 0};
     ClientToScreen(g_game, &at);
-    const int h = ScreenHeight(s.kind, r.bottom), w = (std::min)(static_cast<int>(r.right), s.kind == Screen::kLost ? h * 2 : h * 9);
-    SetWindowPos(g_panel, HWND_TOPMOST, at.x + (r.right - w) / 2, at.y + (r.bottom - h) / 2, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    const int h = ScreenHeight(s.kind, r.bottom), w = (std::min)(static_cast<int>(r.right), s.kind == Screen::kAsk ? h * 2 : h * 9);
+    SetWindowPos(g_panel, HWND_TOPMOST, at.x + (r.right - w) / 2, at.y + (s.low ? r.bottom - h * 5 / 4 : (r.bottom - h) / 2), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     InvalidateRect(g_panel, nullptr, FALSE);
 }
 
@@ -100,7 +100,7 @@ void ScreenInit() {
 
 void ScreenShow(const Screen& s) {
     static Screen last;
-    if (s.kind != last.kind) Log("screen: %ls", s.kind == Screen::kNone ? L"gone" : s.title);
+    if (s.kind != last.kind || (s.kind != Screen::kNone && std::wcscmp(s.title, last.title))) Log("screen: %ls", s.kind == Screen::kNone ? L"gone" : s.title);
     last = s;
     AcquireSRWLockExclusive(&g_lock);
     g_wanted = s;

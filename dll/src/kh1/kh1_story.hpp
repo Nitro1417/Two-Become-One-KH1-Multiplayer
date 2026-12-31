@@ -1,0 +1,134 @@
+#pragma once
+// Story scenes and story progress for two games: the rules. Pure logic, no game reads: tests/kh1_story_test.cpp.
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+namespace kh1coop {
+
+// A scene that starts in one game starts in the other as well when both players are in the same version of the room, and
+// the faster one waits where it gives the controls back and at its end (as the KH2 mod's scene_sync.cpp). A scene is one of
+// the room's numbered programs, or one of the two below. Plain talk with somebody is no scene: each player has their own.
+// `count` goes up with each scene a game starts by itself: one started for the other player is no news to them.
+class SceneShare {
+public:
+    static constexpr int kTalk = 254;  // came from talking to or examining something, and can be skipped
+    static constexpr int kOwn = 255;   // the room's own program: it runs in both games by itself, never started for the other
+    static constexpr int kGraceFrames = 30;              // most scenes start in both games by themselves: a load, both walk in
+    static constexpr std::uint32_t kLongestMs = 60000;   // at one place
+    std::uint8_t count = 0;
+    std::uint8_t places = 0;  // waiting places of this scene we have come to
+
+    // The scene to start now for the other player's sake, 0 = none.
+    int Frame(int mine, bool together, int theirs, std::uint8_t theirCount) {
+        if (mine) last_ = mine;
+        else places = 0, waiting_ = false;
+        if (!together) return frames_ = 0;
+        if (!theirs || theirs == mine || theirs == kOwn) return seen_ = theirCount, have_ = true, frames_ = 0;
+        if (mine || (have_ && theirCount == seen_)) return frames_ = 0;
+        return ++frames_ > kGraceFrames ? theirs : 0;
+    }
+    void Started(int number, bool forThem, std::uint8_t theirCount) {
+        if (forThem) seen_ = theirCount, have_ = true;
+        else ++count;
+        last_ = number;
+        frames_ = 0;
+        places = 0;
+        waiting_ = false;
+    }
+    // Asked each frame at a waiting place: true = wait for them to come to it too.
+    bool Holds(int mine, bool together, int theirs, std::uint8_t theirPlaces, std::uint32_t nowMs) {
+        if (!waiting_) waiting_ = true, since_ = nowMs, ++places;
+        heldMs_ = nowMs - since_;
+        return waiting_ = together && theirs == mine && theirPlaces < places && heldMs_ < kLongestMs;
+    }
+    std::uint32_t HeldMs() const { return waiting_ ? heldMs_ : 0; }
+    std::uint32_t LastHeldMs() const { return heldMs_; }
+    int Last() const { return last_; }  // the last one we were in
+
+private:
+    bool have_ = false, waiting_ = false;
+    std::uint8_t seen_ = 0;
+    int frames_ = 0, last_ = 0;
+    std::uint32_t since_ = 0, heldMs_ = 0;
+};
+
+// The story in the save: one row of bytes (story variables, how far each world is, what stands where, each room's version).
+// The host's is the story of both; what the friend's own scripts change goes to the host and comes back with the rest. Both
+// write the same bytes in a scene they see together, so most changes meet the same change.
+constexpr int kStoryBytes = 0xA80 + 0x400 + 0xEC;
+constexpr int kStoryFar = 0x900, kStoryFarEnd = 0x910;  // how far each world's story is: only ever goes up between the games
+
+#pragma pack(push, 1)
+struct StoryEdit {
+    std::uint16_t at;
+    std::uint8_t was, is;
+};
+#pragma pack(pop)
+
+// The host's side of an edit: taken if the byte is still as the friend knew it.
+inline bool TakeEdit(std::uint8_t* story, const StoryEdit& e) {
+    if (e.at >= kStoryBytes) return false;
+    std::uint8_t& b = story[e.at];
+    const bool far = e.at >= kStoryFar && e.at < kStoryFarEnd;
+    if (b == e.is || (far ? e.is < b : b != e.was)) return false;
+    return b = e.is, true;
+}
+
+// Is a save's story further than the other's anywhere? Then it is another playthrough, or ahead: never overwritten unasked.
+inline bool Ahead(const std::uint8_t* mine, const std::uint8_t* theirs) {
+    for (int i = kStoryFar; i < kStoryFarEnd; ++i)
+        if (mine[i] > theirs[i]) return true;
+    return false;
+}
+
+class StoryFriend {
+public:
+    static constexpr int kMost = 240;  // edits in one packet
+    bool On() const { return on_; }
+    void Off() { on_ = false, sent_.clear(); }
+    // From here on our story is the host's: what differs now is theirs to give.
+    void Begin(const std::uint8_t* story) { std::memcpy(base_, story, kStoryBytes), on_ = true, sent_.clear(), ++number_; }
+
+    // Our own changes the host doesn't have yet: one packet at a time, the same one until it is answered.
+    const std::vector<StoryEdit>& Edits(const std::uint8_t* story) {
+        if (on_ && sent_.empty()) {
+            for (int i = 0; i < kStoryBytes && sent_.size() < kMost; ++i)
+                if (story[i] != base_[i]) sent_.push_back({static_cast<std::uint16_t>(i), base_[i], story[i]});
+            if (!sent_.empty()) ++number_;
+        }
+        return sent_;
+    }
+    std::uint32_t Number() const { return number_; }  // of that packet
+
+    // Puts the host's story into ours, except for changes of ours it has no answer to. Returns how many bytes changed.
+    int Take(std::uint8_t* story, const std::uint8_t* host, std::uint32_t answered) {
+        if (!on_) return 0;
+        if (!sent_.empty() && answered == number_) {
+            for (const StoryEdit& e : sent_) base_[e.at] = e.is;
+            sent_.clear();
+        }
+        int n = 0;
+        for (int i = 0; i < kStoryBytes; ++i) {
+            if (story[i] != base_[i]) {
+                if (story[i] == host[i]) base_[i] = host[i];
+                continue;
+            }
+            n += story[i] != host[i];
+            story[i] = base_[i] = host[i];
+        }
+        for (std::size_t k = 0; k < sent_.size();) {  // the host came to the same by itself
+            if (base_[sent_[k].at] == sent_[k].is) sent_[k] = sent_.back(), sent_.pop_back();
+            else ++k;
+        }
+        return n;
+    }
+
+private:
+    bool on_ = false;
+    std::uint8_t base_[kStoryBytes] = {};
+    std::vector<StoryEdit> sent_;
+    std::uint32_t number_ = 0;
+};
+
+}  // namespace kh1coop

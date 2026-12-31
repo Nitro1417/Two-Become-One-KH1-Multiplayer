@@ -2,6 +2,8 @@
 // environment variable KH1COOP_VPAD=<udp port> (nothing sets it but our own test scripts), as KH2's KH2COOP_VPAD.
 // The game then believes its window is in front, but
 //   - the window never comes to the front: it opens behind the others and can't be activated;
+//     Windows puts it in front all the same at times (somebody closes a window, or goes to another desktop): then the
+//     window that was in front before gets that back at once;
 //   - it hears no real keyboard, mouse or controller and sends none anything (a KH2 test copy once took the real
 //     controller away from another game);
 //   - its only controller is this one: "KH1V" + XINPUT_GAMEPAD (12 bytes) sent to 127.0.0.1:<port>. Neutral when
@@ -19,14 +21,6 @@
 #include "kh1.hpp"
 
 namespace kh1coop {
-namespace {
-
-SOCKET g_socket = INVALID_SOCKET;
-XINPUT_GAMEPAD g_pad = {};
-DWORD g_packet = 0;
-ULONGLONG g_heard = 0;
-HWND g_window = nullptr;
-
 // Points the exe's import of `dll` (by name, or by ordinal when name is null) at `hook`. The previous pointer, or null.
 void* PatchImport(const char* dll, const char* name, WORD ordinal, void* hook) {
     auto* base = reinterpret_cast<std::uint8_t*>(Exe());
@@ -51,6 +45,16 @@ void* PatchImport(const char* dll, const char* name, WORD ordinal, void* hook) {
     }
     return nullptr;
 }
+
+namespace {
+
+constexpr WORD kPadF6 = 0x800;  // no pad has it: F6 on the keyboard, which isn't heard here
+
+SOCKET g_socket = INVALID_SOCKET;
+XINPUT_GAMEPAD g_pad = {};
+DWORD g_packet = 0;
+ULONGLONG g_heard = 0;
+HWND g_window = nullptr;
 
 // ---- the window
 BOOL CALLBACK FindWindowOfGame(HWND w, LPARAM) {
@@ -80,6 +84,32 @@ BOOL WINAPI Show(HWND w, int how) {
 }
 BOOL WINAPI Place(HWND w, HWND, int x, int y, int cx, int cy, UINT flags) {
     return SetWindowPos(w, HWND_BOTTOM, x, y, cx, cy, (flags | SWP_NOACTIVATE) & ~SWP_NOZORDER);
+}
+bool Theirs(HWND w) {  // a window of the person at the PC that can be in front
+    if (!w || !IsWindow(w) || !IsWindowVisible(w) || IsIconic(w) || GetWindowLongPtrW(w, GWL_EXSTYLE) & (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)) return false;
+    int hidden = 0;  // on another desktop
+    using CloakFn = HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD);
+    static const HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    static const auto cloak = dwm ? reinterpret_cast<CloakFn>(GetProcAddress(dwm, "DwmGetWindowAttribute")) : nullptr;
+    return !cloak || FAILED(cloak(w, 14 /* DWMWA_CLOAKED */, &hidden, sizeof(hidden))) || !hidden;
+}
+DWORD WINAPI KeepBehind(void*) {
+    HWND before = nullptr;
+    for (int times = 0;; Sleep(10)) {
+        const HWND front = GetForegroundWindow();
+        DWORD pid = 0;
+        if (front) GetWindowThreadProcessId(front, &pid);
+        if (!pid || pid != GetCurrentProcessId()) {
+            if (Theirs(front)) before = front;
+            continue;
+        }
+        SetWindowPos(front, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        HWND to = Theirs(before) ? before : nullptr;
+        for (HWND w = GetTopWindow(nullptr); !to && w; w = GetWindow(w, GW_HWNDNEXT))
+            if (Theirs(w) && w != front) to = w;
+        const bool given = SetForegroundWindow(to ? to : GetShellWindow());
+        if (++times <= 20) Log("background: Windows put us in front; %s", given ? "given back" : "can't give it back");
+    }
 }
 LONG_PTR SetLong(HWND w, int index, LONG_PTR v, bool wide) {
     if (index == GWL_EXSTYLE) v = (v | WS_EX_NOACTIVATE) & ~static_cast<LONG_PTR>(WS_EX_TOPMOST);
@@ -162,6 +192,7 @@ DWORD WINAPI PadState(DWORD index, XINPUT_STATE* out) {
     if (GetTickCount64() - g_heard > 500) g_pad = {};
     out->dwPacketNumber = g_packet;
     out->Gamepad = g_pad;
+    out->Gamepad.wButtons &= ~kPadF6;
     return ERROR_SUCCESS;
 }
 DWORD WINAPI NoRumble(DWORD index, XINPUT_VIBRATION*) { return index ? ERROR_DEVICE_NOT_CONNECTED : ERROR_SUCCESS; }
@@ -181,6 +212,7 @@ bool Listen(int port) {
 
 }  // namespace
 
+bool BackgroundF6() { return g_socket != INVALID_SOCKET && g_pad.wButtons & kPadF6; }
 void BackgroundInit() {
     char v[16] = "";
     if (!GetEnvironmentVariableA("KH1COOP_VPAD", v, sizeof(v)) || std::atoi(v) <= 0) return;
@@ -208,6 +240,7 @@ void BackgroundInit() {
         if (!was) Log("background: %s %s NOT FOUND", s.dll, s.name ? s.name : "ordinal");
     }
     Hook(kIsXboxPad, reinterpret_cast<void*>(IsXboxPad), &g_isXboxPad);
+    if (const HANDLE t = CreateThread(nullptr, 0, KeepBehind, nullptr, 0, nullptr)) CloseHandle(t);
     Log("background: test mode, pad on 127.0.0.1:%s: %s", v, ok ? "listening" : "FAILED");
 }
 

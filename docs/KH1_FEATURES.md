@@ -12,12 +12,12 @@ State: `seen` = works in the real game (solo test); `done` = built, not yet seen
 | Free roam: each player goes anywhere, in any world. A door never takes the other one along | free_roam, follow | done |
 | F6 loads the other player's room (KH1: the version of it your own story is at) | free_roam | seen |
 | Loading into the same room together: both leave the black screen at once (5 s at most) | load_barrier | done |
-| A black wait says why: "Waiting for <name> to load in / to finish the scene / to come here too" | wait_screen | load wait only: works against a stand-in friend 2026-12-30 |
+| A black wait says why: "Waiting for <name> to load in / to finish the scene / to come here too" | wait_screen | all three built; "come here too" (end of the Dive) not seen yet |
 | The two players are set a step apart after a load, so they don't push each other | spawn_step | works against a stand-in friend 2026-12-30 |
-| Names and notices in the game: joined, left, went down, at a story event | notices | part: not "went down" |
+| Names and notices in the game: joined, left, went down, at a story event | notices | built: joined, left, story event seen; "is down" (same room; against a boss also "heal them to get them up") built 2026-12-31, not yet played |
 | Smooth movement of the other player | avatar_link, puppet | seen |
-| The other player's own weapon, in this world's look | copy_blade | - |
-| Their HP on the HUD with their face; KO face when down | party_hud | - |
+| The other player's own weapon, in this world's look | copy_blade | done and played 2026-12-31 (kh1_blade.cpp) |
+| Their HP on the HUD with their face; KO face when down | party_hud | works between two real games on one PC 2026-12-30: HP, MP, faces of Riku, Kairi and Sora, hurt and KO face |
 | Their box and model on the pause menu's top screen | menu_sora | - |
 | Their voice in battle | roxas_voice | - |
 | Only the **combat pause** is shared. The full menu stays each player's own and stops nobody else | pause_sync | works against a stand-in friend 2026-12-30 |
@@ -27,44 +27,46 @@ State: `seen` = works in the real game (solo test); `done` = built, not yet seen
 
 | KH2's rule | KH2 file | KH1 |
 | --- | --- | --- |
-| A cutscene starts in both games together; the faster player waits at its end | load_barrier, scene_sync | - |
-| Only the host skips; the friend's game skips with it. Both can pause it | skip_sync, pause_sync | - |
+| A cutscene starts in both games together; the faster player waits at its end | load_barrier, scene_sync | works between two real games on one PC 2026-12-30; not in the Dive to the Heart (own choices) |
+| Only the host skips; the friend's game skips with it. Both can pause it | skip_sync, pause_sync | works between two real games on one PC 2026-12-30 |
 | The other player stands next to you in story scenes (option) | cutscene_twin | - |
 | Apart: "<name> is at a story event: press F6 to join", for 60 s | free_roam | part: shown once; a long talk may count as an event |
-| Events a player accepts (a talk, a world's entrance, a challenge) wait until both accepted | scene_sync | - |
+| Events a player accepts (a talk, a world's entrance, a challenge) wait until both accepted | scene_sync | differs: a talk is each player's own; a scene that can be skipped starts for both, nobody has to accept. World entrances, challenges: - |
 | A story fight that ends or fails for one ends for both; its timers and counters are the host's | scene_sync, mission_sync | - |
-| Story either player makes reaches the other's save; a save from another playthrough is asked about, not overwritten | story_sync | - |
+| Story either player makes reaches the other's save; a save from another playthrough is asked about, not overwritten | story_sync | works between two real games on one PC 2026-12-30. What a scene gives: see Items |
 
 ## Fights
 
 | KH2's rule | KH2 file | KH1 |
 | --- | --- | --- |
-| Same room: one set of enemies, run by the host's game. Either player's hits count, and either sets off a spawn | world_sync, world_mirror, spawn_sync | - |
-| Walking into the other's fight: it goes on as it was, killed enemies stay dead (the host's game takes it over) | world_sync (handover) | - |
-| Different rooms: each game runs its own enemies | world_sync | as the game is |
-| Enemies and bosses go for the nearer player | aggro | - |
+| Same room: one set of enemies, run by the host's game. Either player's hits count, and either sets off a spawn | world_sync, world_mirror, spawn_sync | differs: run by whoever was in the room first. works between two real games on one PC 2026-12-30 (Agrabah) |
+| Walking into the other's fight: it goes on as it was, killed enemies stay dead (the host's game takes it over) | world_sync (handover) | works between two real games on one PC 2026-12-30; who was there first keeps running it |
+| Different rooms: each game runs its own enemies | world_sync | works between two real games on one PC 2026-12-30 |
+| Enemies and bosses go for the nearer player | aggro | the game's own choice (exe+0x2B8250) counts the other player like one of the party: checked 2026-12-31 on the game's code, the nearer one, never one knocked out. How often it takes the nearest, second or farthest is each enemy's own, as in the plain game |
 | A boss's grab or special move plays on the player it caught; some moves play for both | grab_sync, shared_move, reaction_sync | - |
-| The other player's spells, special attacks and summons are seen, with effects | motion_mirror, limit_sync, summon_sync | part: normal attacks |
-| Donald and Goofy: one shared pair, the host's; same gear in both games; they heal the other player too | world_sync, gear_share, companion_heal | - |
-| The other player is in the target list for Cure and items | target_row | - |
-| 0 HP = down: up after 30 s or 6 s after the fight, with 26% HP; at once with a Cure or an item | downed | - |
-| Boss fights: no timer, someone has to heal you | downed | - |
-| Both down = Game Over; the host picks Continue / Load for both | game_over | - |
+| The other player's spells, special attacks and summons are seen, with effects | motion_mirror, limit_sync, summon_sync | part: normal attacks, all seven spells, Donald's and Goofy's spells and enemies' shots work between two real games on one PC 2026-12-31 (kh1_cast.cpp); special attacks and all six summons too (Ragnarok not triggered yet) |
+| Donald and Goofy: one shared pair, the host's; same gear in both games; they heal the other player too | world_sync, gear_share, companion_heal | part: one shared pair and its healing works between two real games on one PC 2026-12-30; it is the pair of who runs the room; same gear: - (needs KH1's equipment menu seen running first; KH2's rules at the top of gear_share.cpp) same gear and abilities in both games played 2026-12-31 (kh1_gear.cpp) |
+| The other player is in the target list for Cure and items | target_row | works between two real games on one PC 2026-12-30: Cure, Potion, Ether, Elixir, the Mega items, getting them up |
+| 0 HP = down: up after 30 s or 6 s after the fight, with 26% HP; at once with a Cure or an item | downed | works between two real games on one PC 2026-12-31, in any room; floating as on the Continue screen |
+| Boss fights: no timer, someone has to heal you | downed | done |
+| Continue keeps what came from the other player, and a scene gone through again gives nobody anything twice; a loaded save takes nothing over from before | game_over, story_sync | works between two real games on one PC 2026-12-31 (kh1_over.cpp) |
+| Both down = Game Over; Continue needs both ("1/2"), Load is the host's and opens the friend's list too; alone there = own pick | game_over | works between two real games on one PC 2026-12-31 (kh1_over.cpp) |
 | Mickey's rescue | mickey_sync | KH1 has none |
-| Enemy HP in the game's settings menu: Normal, x2, x3; the host's choice counts for both | coop_menus | - |
+| Enemy HP in the game's settings menu: Normal, x2, x3; the host's choice counts for both | coop_menus | works between two real games on one PC 2026-12-31 (kh1_config.cpp) |
 
 ## Items and saves
 
 | KH2's rule | KH2 file | KH1 |
 | --- | --- | --- |
-| A chest either player opens gives its item to both and stays open in both | story_sync | - |
-| EXP from a kill goes to both, whoever landed it. **KH1: not to a player who has EXP Zero on** | world_sync | - |
-| Munny either player picks up goes to both; spending it only costs the one who spends (KH1: user's rule) | savesync.py (classic mode) | - |
-| Drops either player picks up go to both (KH1: user's rule) | savesync.py (classic mode) | - |
+| A chest either player opens gives its item to both and stays open in both | story_sync | works between two real games on one PC 2026-12-31; the found line has the finder's name |
+| What a scene, a talk or a boss gives (items, abilities, munny) goes to both, once each; a key item handed over goes from both | - | built 2026-12-31 (kh1_drops.cpp), tested on the game's code, not yet played |
+| EXP from a kill goes to both, whoever landed it. **KH1: not to a player who has EXP Zero on** | world_sync | works between two real games on one PC 2026-12-30, also in different rooms or knocked out |
+| Munny either player picks up goes to both; spending it only costs the one who spends (KH1: user's rule) | savesync.py (classic mode) | works between two real games on one PC 2026-12-31 |
+| Drops either player picks up go to both (KH1: user's rule) | savesync.py (classic mode) | works between two real games on one PC 2026-12-31: enemies' items, pots; what rooms' scripts drop: tested on the game's code only |
 | Each player's own: level, equipment, abilities, and what they buy, sell or make | story_sync, savesync.py | as the game is |
-| "Buy 4 Partner" in the shop: you pay, they get it | coop_menus | - |
-| NEW GAME > Co-op: starts for both once both said Yes ("1/2"), with the host's difficulty | new_game_menu | - |
-| LOAD (CO-OP) on the title screen; co-op saves are a file of their own | title_menu, coop_save | own file: works against a stand-in friend 2026-12-30; no title entry |
+| "Buy 4 Partner" in the shop: you pay, they get it | coop_menus | works between two real games on one PC 2026-12-31: the partner's name in the shop's "who is it for" list |
+| NEW GAME > Co-op: starts for both once both said Yes ("1/2"), with the host's difficulty | new_game_menu | works between two real games on one PC 2026-12-31 (kh1_title.cpp) |
+| LOAD (CO-OP) on the title screen; co-op saves are a file of their own | title_menu, coop_save | works between two real games on one PC 2026-12-31 |
 | Solo saves can't be written while co-op is on | save_guard | works against a stand-in friend 2026-12-30 |
 
 Sharing pickups needs **one set of drops** for both games (the host's), gone for both once taken: with a set in each game,
@@ -78,19 +80,19 @@ Whether a player has EXP Zero on is read in that player's own game when the kill
 | --- | --- | --- |
 | Launcher: PLAY, lobby with Ready, Steam friend or code, names, INSTALL, updates, Copy logs | launcher | done |
 | Only the same co-op version plays together | avatar_link | done |
-| F3: panel with ping, loss and enemies | diag_hud | - |
-| Steam achievements off while co-op is set up (option) | kh2coop | - |
-| Straight to the title screen, no intro logos | intro skip | - |
+| F3: panel with ping, loss and enemies | diag_hud | built 2026-12-31 (kh1_diag.cpp; `DIAG_HUD=1` shows it from the start), drawn to a picture, not yet seen over the game |
+| Steam achievements off while co-op is on (option `ACHIEVEMENTS=1`); single player counts as always | kh2coop | built 2026-12-31 (kh1_steam.cpp), tested against a stand-in for Steam, not yet played |
+| Straight to the title screen, no intro logos | intro skip | works in the real game 2026-12-31 (kh1_title.cpp) |
 | Crash notes in the log | crash_log | done |
 | A stuck sound engine is restarted | sound_guard | - (check whether KH1 needs it) |
 
 ## What only KH1 has
 
 - **Riku and Kairi on their own player's screen**: needs a model swap. Decided: host Sora, friend Riku or Kairi.
-- **Worlds that change Sora** (Atlantica, Halloween Town) and flying in Neverland: Riku and Kairi need a look and motions.
+- **Worlds that change Sora** (Atlantica, Halloween Town) and flying in Neverland: done and played 2026-12-31, the Phantom too.
 - **The story's own Riku and Kairi** in scenes and fights while the friend plays them: open.
 - **Trinity Marks** need Donald and Goofy: with one shared pair, a mark one player uses opens for both.
-- **Special attacks** (Sonic Blade, Ars Arcanum, Strike Raid, Ragnarok) and dodge roll, guard, glide.
+- **Special attacks** and **summons** are seen by both, played 2026-12-31 (Ragnarok not tried). Dodge roll, guard and glide come with the motions.
 - **Olympus cups**, the Final Mix bosses, the 100 Acre Wood and Deep Jungle's games: one by one, after bosses.
 - **Gummi flights**: KH2 flies both together (gummi_flight). KH1's come last; until then each flies their own.
 

@@ -8,6 +8,9 @@ Never use a screen-control tool for this: it hides the user's other windows.
     python kh1_bg.py shot name             photographs the game's window to <out>/name.png
     python kh1_bg.py log [n]               last lines of this game's log
     python kh1_bg.py stop                  closes the KH1 this script started, and only that one
+
+Two copies against each other: give the second its own KH1_BG_OUT, KH1_BG_PORT and KH1COOP_INI, and in KH1_BG_WITH the
+first one's KH1_BG_OUT, so that it doesn't count as somebody's open game.
 """
 import ctypes, json, os, socket, struct, subprocess, sys, threading, time
 from ctypes import wintypes as wt
@@ -18,9 +21,9 @@ with open(os.path.join(GAME, "panacea_settings.txt"), encoding="utf-8") as f:   
     LOGS = os.path.join(next(l.split("=", 1)[1].strip() for l in f if l.startswith("mod_path=")), "kh1", "dll")
 OUT = os.environ.get("KH1_BG_OUT", os.path.join(os.environ["TEMP"], "kh1_bg"))
 STATE = os.path.join(OUT, "state.json")
-PORT = 27901
+PORT = int(os.environ.get("KH1_BG_PORT", "27901"))
 BITS = {"up": 1, "down": 2, "left": 4, "right": 8, "start": 0x10, "back": 0x20, "LS": 0x40, "RS": 0x80,
-        "LB": 0x100, "RB": 0x200, "A": 0x1000, "B": 0x2000, "X": 0x4000}  # no Y: it saves on a save point and deletes files on Load
+        "F6": 0x800, "LB": 0x100, "RB": 0x200, "A": 0x1000, "B": 0x2000, "X": 0x4000}  # no Y: it saves on a save point and deletes files on Load
 STICK = {"W": (1, 1), "S": (1, -1), "Q": (0, -1), "E": (0, 1), "I": (3, 1), "K": (3, -1), "J": (2, -1), "L": (2, 1)}
 u32, g32 = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
 for f, r, a in ((u32.GetDC, wt.HDC, [wt.HWND]), (g32.CreateCompatibleDC, wt.HDC, [wt.HDC]),
@@ -96,7 +99,11 @@ def press(keys, seconds):
 def main(a):
     os.makedirs(OUT, exist_ok=True)
     if a[0] == "start":
-        busy = [n for n in running().values() if n.upper().startswith("KINGDOM HEARTS") or n == "RocketLeague.exe"]
+        first = os.path.join(os.environ.get("KH1_BG_WITH", ""), "state.json")
+        ours = json.load(open(first))["pid"] if os.path.exists(first) else None
+        # KH1_BG_BESIDE_KH2=1: the user said yes to KH1 tests while they play KH2 (2026-12-31). Any other open game still stops it.
+        beside = "KINGDOM HEARTS II FINAL MIX.exe" if os.environ.get("KH1_BG_BESIDE_KH2") == "1" else None
+        busy = [n for p, n in running().items() if p != ours and n != beside and (n.upper().startswith("KINGDOM HEARTS") or n == "RocketLeague.exe")]
         if busy:
             raise SystemExit("not starting, already open: " + ", ".join(busy))
         before = u32.GetForegroundWindow()

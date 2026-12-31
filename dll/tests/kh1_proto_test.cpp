@@ -1,5 +1,6 @@
 // Self-test of src/kh1/kh1_proto.hpp, no game needed: exit 0 = PASS.
 #include <cstdio>
+#include <vector>
 #include <limits>
 
 #include "../src/kh1/kh1_proto.hpp"
@@ -68,7 +69,48 @@ void TestRetarget() {
 }
 }  // namespace
 
+// Two games with clocks of their own, 40 ms apart, one pose in twenty lost.
+void TestMeter() {
+    struct Post { std::uint32_t at; Pose p; };
+    LinkMeter m[2];
+    std::vector<Post> post[2];
+    unsigned dice = 12345;
+    const auto roll = [&](int n) { return static_cast<int>((dice = dice * 1103515245 + 12345) >> 16 & 0x7FFF) % n; };
+    const std::uint32_t clock[2] = {0xFFFFF000u, 777};  // one goes past its end
+    const auto run = [&](std::uint32_t from, std::uint32_t to, int lost, bool cut) {
+        for (std::uint32_t t = from; t < to; ++t)
+            for (int i = 0; i < 2; ++i) {
+                auto& in = post[i];
+                if (t % 16 != static_cast<std::uint32_t>(i * 7)) continue;
+                for (std::size_t k = 0; k < in.size();)
+                    if (in[k].at <= t) m[i].Heard(in[k].p, clock[i] + t), in.erase(in.begin() + k);
+                    else ++k;
+                Pose p {};
+                p.timeMs = clock[i] + t;
+                m[i].Say(&p, clock[i] + t), m[i].Frame(clock[i] + t);
+                if (!cut && roll(100) >= lost) post[!i].push_back({t + 40, p});
+            }
+    };
+    run(0, 20000, 5, false);
+    for (const LinkMeter& q : m) {
+        Check(q.Ping() >= 80 && q.Ping() <= 112, "ping: there and back, and the frames it waits for");
+        Check(q.Loss() > 1.5f && q.Loss() < 9.0f, "loss: about what was lost");
+        Check(q.Out() >= 58 && q.Out() <= 66 && q.In() >= 52 && q.In() <= q.Out() && q.Jitter() < 10 && !q.Late(), "poses a second; an even connection");
+    }
+    run(20000, 30000, 0, false);
+    Check(m[0].Loss() == 0, "a good five seconds: nothing lost any more");
+    Pose again {};
+    again.number = 5, again.timeMs = 1;
+    LinkMeter fresh;
+    Check(fresh.Ping() == -1 && fresh.Loss() == 0 && fresh.In() == 0, "nothing heard yet");
+    fresh.Heard(again, 100), fresh.Heard(again, 101);
+    Check(fresh.Late() == 1, "the same one twice");
+    again.number = 40000, fresh.Heard(again, 200);
+    Check(fresh.Loss() == 0 && !fresh.Late(), "their game was started again: counted from the beginning");
+}
+
 int main() {
+    TestMeter();
     TestRetarget();
     // An even walk (1 unit per ms... every 16 ms), delivered 40..70 ms late, one in seven lost, some swapped.
     PoseBuffer b;
@@ -140,6 +182,12 @@ int main() {
     they.flags = kLoadingNow;
     Check(!w.Holds(&they, 0, 3, 2, 210), "and never again in the same load"), w.Done();
     Check(w.Holds(&they, 0, 3, 2, 1000) && w.Holds(&they, 0, 3, 2, 5999) && !w.Holds(&they, 0, 3, 2, 6000), "5 seconds at most");
+    w.Done();
+    Pose coming = they;
+    coming.flags = kInRoom, coming.world = 0;
+    Check(w.Holds(&coming, 0, 3, 2, 1000, 30000) && w.Holds(&coming, 0, 3, 2, 30999, 30000) && !w.Holds(&coming, 0, 3, 2, 31000, 30000),
+          "someone who will come is waited for longer, not for ever"), w.Done();
+    Check(w.Holds(&coming, 0, 3, 2, 1000, 30000) && !w.Holds(&coming, LoadWait::kSilentMs, 3, 2, 2000, 30000), "but not once they are silent");
 
     std::uint8_t text[8];
     GameText("Sora!", text, sizeof(text));
@@ -210,6 +258,22 @@ int main() {
         int moves = 0;
         for (int i = 0; i < 200; ++i) moves += wall.Frame(1, 0, 0, 0, true, 0, 0, &dx, &dz);
         Check(moves > 5 && moves * StepApart::kMost <= StepApart::kClear, "against a wall, or followed, it gives up");
+    }
+    {
+        WentDown down;
+        Pose me {}, them {};
+        me.field = them.field = 1, me.hp = 20, them.hp = 0;
+        Check(!down.Frame(&them, me), "they lie there as we come in: no news");
+        them.hp = 10;
+        Check(!down.Frame(&them, me), "up again");
+        them.hp = 0;
+        Check(down.Frame(&them, me) && !down.Frame(&them, me), "they go down: said once");
+        them.hp = 5, down.Frame(&them, me), them.hp = 0;
+        Check(down.Frame(&them, me), "and the next time again");
+        them.hp = 5, down.Frame(&them, me), them.hp = 0, them.room = 3;
+        Check(!down.Frame(&them, me), "in another room: not our business");
+        them.room = 0, them.hp = 5, down.Frame(&them, me), them.hp = 0, me.hp = 0;
+        Check(!down.Frame(&them, me) && !down.Frame(nullptr, me), "both down: a Game Over says it");
     }
     std::printf(g_failures ? "%d FAILED\n" : "PASS\n", g_failures);
     return g_failures != 0;

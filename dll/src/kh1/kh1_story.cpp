@@ -1,0 +1,403 @@
+// Story scenes together and one story for both saves (rules: kh1_story.hpp; how KH1 does it: docs/KH1.md).
+//
+// Scenes: we stand before the scripts' own step (exe+0x1A2320). There a scene the other player's game started is started here
+// as the game itself starts one. The faster player waits at the script instruction that gives the controls back, and at the end.
+// PAUSE's Skip Scene sets a byte which that step takes: only the host has the choice, the friend's game does it when theirs did.
+// Progress: the host's story goes out whole, in parts, when it changes and every 2 s; the friend's changes go the other way.
+// Each game writes what it got only where its own scripts don't look: at the start of a load, or while the other player is in
+// another room and no scene runs.
+#include "kh1_story.hpp"
+
+#include <windows.h>
+
+#include <intrin.h>
+
+#include <algorithm>
+#include <cstdio>
+
+#include "kh1.hpp"
+#include "kh1_copy.hpp"
+
+namespace kh1coop {
+namespace {
+
+using namespace game;
+
+constexpr std::uint32_t kStoryMagic = 0x5331484B;  // "KH1S"
+constexpr int kPart = 1000, kParts = (kStoryBytes + kPart - 1) / kPart;
+constexpr std::uint32_t kRepeatMs = 2000, kEditsMs = 300;
+constexpr std::uint32_t kKindMask = 0x80000000;  // in g_talk: examined (kind 4), else talked to (kind 0)
+constexpr std::uintptr_t kSetPicked[] = {0x17D55C, 0x17D65C};  // the two calls of kSetOf that a room load makes
+
+#pragma pack(push, 1)
+struct StoryPacket {
+    std::uint32_t magic;
+    std::uint16_t version;
+    std::uint8_t kind, part;    // kWhole: a part of the host's story; kEdits: the friend's changes
+    std::uint32_t life;         // the host's playthrough: another one after each load of a save
+    std::uint32_t number;       // of the story, or of the edits
+    std::uint32_t answered;     // kWhole: the last edits dealt with
+    std::uint16_t size;
+    std::uint8_t data[kPart];
+};
+#pragma pack(pop)
+enum : std::uint8_t { kWhole = 1, kEdits = 2 };
+constexpr int kHead = sizeof(StoryPacket) - kPart;
+
+using RunFn = std::uint64_t(__fastcall*)();
+using StartFn = void(__fastcall*)(void*, std::int32_t);
+using TriggerFn = void(__fastcall*)(std::int32_t, std::int32_t, void*);
+using SetFn = std::int32_t(__fastcall*)(std::int32_t, std::int32_t);
+RunFn g_run = nullptr;
+StartFn g_start = nullptr;
+SetFn g_setOf = nullptr;
+TriggerFn g_trigger = nullptr;
+RunFn g_giveControls = nullptr;
+
+bool g_on = false, g_log = false;
+SceneShare g_scene;
+bool g_together = false, g_forThem = false, g_waits = false;
+int g_own = 0;                               // SceneShare::kTalk or kOwn while such a scene runs
+std::uint32_t g_talk = 0, g_talkAt = 0;      // what our player talked to last
+bool g_controls = false;                     // that talk has taken the controls
+bool g_hidden = false;                       // we took "can be skipped" from the friend's PAUSE
+std::uint8_t g_skips = 0, g_skipsSeen = 0;
+int g_withThem = 0, g_skipNow = 0;           // the scene we have been in together; the one the host skipped
+int g_lastWorld = -1;                        // where we last stood; -1 = the title screen
+std::uint32_t g_scenePlace = 0;              // where our last scene was: world << 8 | room
+
+// Progress
+std::uint32_t g_life = 0, g_number = 0, g_sentAt = 0, g_answered = 0;
+std::uint8_t g_sent[kStoryBytes];             // host: what went out last
+std::vector<StoryEdit> g_edits;               // host: to be taken
+std::uint32_t g_editsNumber = 0;
+bool g_fresh = true;                          // a save was loaded since we last looked
+StoryFriend g_share;                          // friend
+std::uint8_t g_theirs[kStoryBytes], g_coming[kStoryBytes];
+bool g_haveTheirs = false;
+std::uint32_t g_theirLife = 0, g_theirNumber = 0, g_theirAnswered = 0, g_comingNumber = 0, g_comingLife = 0, g_comingParts = 0;
+std::uint32_t g_ownOk = 0;                    // friend: the playthrough whose story the player agreed to
+bool g_ask = false;
+
+std::uint32_t Now(std::uintptr_t at) { return Read<std::uint32_t>(Exe() + at); }
+int Event() { return static_cast<int>(Now(kEventNumber)); }
+bool InPlay() { const std::uint32_t m = Now(kAppMode); return m == kModeRoom || m == 7 || m == 9 || m == kModeLand || m == 11; }
+
+struct Piece { std::uintptr_t at; int from, size; };
+constexpr Piece kPieces[] = {{kStoryA, 0, kStoryASize}, {kStoryB, kStoryASize, kStoryBSize}, {kRoomSets, kStoryASize + kStoryBSize, kRoomSetsSize}};
+static_assert(kStoryASize + kStoryBSize + kRoomSetsSize == kStoryBytes);
+
+void Get(std::uint8_t* story) {
+    for (const Piece& p : kPieces) std::memcpy(story + p.from, reinterpret_cast<const void*>(Exe() + p.at), p.size);
+}
+void Put(const std::uint8_t* story) {  // from the other player: Continue doesn't take it back
+    for (const Piece& p : kPieces) {
+        StoryToCopy(reinterpret_cast<const std::uint8_t*>(Exe() + p.at), story + p.from, reinterpret_cast<std::uint8_t*>(Exe() + p.at - kSaved + kSavedCopy), p.size);
+        std::memcpy(reinterpret_cast<void*>(Exe() + p.at), story + p.from, p.size);
+    }
+}
+
+// In the Dive to the Heart each player answers for themselves (weapon, questions: how their Sora will grow), so its scenes and
+// how far it is are never shared. Whoever is through first waits for the other.
+bool InDive(const Pose* p) { return p && p->flags & kInRoom && p->world == kDive; }
+
+// A new game's movie, before anything is asked: the one scene there that the host skips for both.
+constexpr int kOpening = 1;
+bool Opening() { return Now(kWorld) == kDive && !Now(kRoom) && Event() == kOpening; }
+
+const Pose* Peer() { return LinkPeerAgeMs() < 2000 ? LinkNewest() : nullptr; }
+
+// Brings both stories together; only at a moment when no script of ours is looking.
+void Settle(const char* when) {
+    if (!g_on || !InPlay() || OverLoading()) return;
+    std::uint8_t story[kStoryBytes];
+    Get(story);
+    if (LinkHost()) {
+        if (g_edits.empty()) return;
+        bool old = false;  // the friend saw something again that our story is past: none of it counts
+        for (const StoryEdit& e : g_edits) old |= e.at >= kStoryFar && e.at < kStoryFarEnd && e.is < story[e.at];
+        int n = 0;
+        for (const StoryEdit& e : g_edits) n += !old && TakeEdit(story, e);
+        if (n) Put(story);
+        Log("story: %d of the other player's %zu changes taken, %s%s", n, g_edits.size(), when, old ? " (an old scene)" : "");
+        g_edits.clear();
+        g_answered = g_editsNumber;
+        return;
+    }
+    if (!g_share.On() || !g_haveTheirs) return;
+    if (const int n = g_share.Take(story, g_theirs, g_theirAnswered)) {
+        Put(story);
+        Log("story: %d bytes from the host, %s", n, when);
+    }
+}
+
+int SceneId() { return Event() ? Event() : g_own; }
+
+// Scenes without a number: known by PAUSE offering to skip them.
+void FollowOwn() {
+    const std::uint32_t now = GetTickCount();
+    if (Event() || Now(kLoading)) return void(g_own = 0);
+    if (Now(kInCutscene) & kEventBit) {
+        g_controls = true;
+        if (g_own || !(Now(kScriptMore) & 1)) return;
+        g_own = g_talk ? SceneShare::kTalk : SceneShare::kOwn;
+        if (g_talk) g_scene.Started(g_own, false, 0);
+        Log("story: %s of world %u room %u can be skipped: a scene", g_talk ? "a talk" : "the opening", Now(kWorld), Now(kRoom));
+    } else if (g_controls || now - g_talkAt > 2000) {
+        g_own = 0, g_talk = 0, g_controls = false;
+    }
+}
+
+bool Holds() {
+    const Pose* peer = Peer();
+    const int id = SceneId();
+    if (!g_on || !id) return false;
+    const bool wait = g_scene.Holds(id, g_together, peer ? peer->event : 0, peer ? peer->eventPlaces : 0, GetTickCount());
+    if (g_waits && !wait) Log("story: scene %d goes on (waited %u ms)", id, g_scene.LastHeldMs());
+    return g_waits = wait;
+}
+
+std::uint64_t __fastcall HookRun() {
+    if (!g_on || Now(kScriptState) & kScriptsStop) return g_run();
+    if (Now(kLoading)) g_hidden = false;
+    if (g_hidden) Write<std::uint32_t>(Exe() + kScriptMore, Now(kScriptMore) | 1);
+    g_hidden = false;
+    FollowOwn();
+    const Pose* peer = Peer();
+    const int id = SceneId(), theirs = peer && peer->flags & kInRoom ? peer->event : 0;
+    if (id) g_scenePlace = Now(kWorld) << 8 | Now(kRoom);
+    else g_withThem = 0, g_waits = false;
+    const int start = g_scene.Frame(id, g_together, theirs, peer ? peer->eventCount : 0);
+    const bool free = !id && !Now(kEventLoading) && !(Now(kInCutscene) & (kEventBit | 4)) && !(Now(kScriptMore) & 0x3000) &&
+                      !Now(kLoading) && !Now(kMenuOpen);
+    if (start == SceneShare::kTalk && free) {
+        g_trigger(static_cast<std::int32_t>(peer->talk & ~kKindMask), peer->talk & kKindMask ? 4 : 0, nullptr);
+        g_scene.Started(start, true, peer->eventCount);
+        g_own = start, g_talk = peer->talk, g_talkAt = GetTickCount(), g_controls = false;
+        Log("story: talking to %X, as the other player does", g_talk);
+    } else if (start && start < SceneShare::kTalk && free) {
+        g_forThem = true;
+        if (peer->talk) Write<std::uint32_t>(Exe() + kEventStarter, peer->talk);
+        Call<StartFn>(kStartEvent)(Read<void*>(Exe() + kRoomScript), start);
+        if (peer->talk) Write<std::uint32_t>(Exe() + kScriptMore, Now(kScriptMore) | kStartedAt);
+        g_forThem = false;
+        return 0;
+    }
+    const bool ends = Event() && Now(kEventThread + kThreadFlags) & kThreadOver;
+    if (ends && Holds()) return 0;
+
+    if (id && g_together && theirs == id) g_withThem = id;
+    const bool can = id && Now(kScriptMore) & 1;
+    if (LinkHost()) {
+        if (can && Read<std::uint8_t>(Exe() + kSkipWanted)) ++g_skips, Log("story: scene %d: skipped", id);
+    } else if (id && g_skipNow == id && can) {
+        Write<std::uint8_t>(Exe() + kSkipWanted, 1);
+        g_skipNow = 0;
+        Log("story: scene %d: skipped, as the host did", id);
+    }
+    const std::uint64_t r = g_run();
+    if (!LinkHost() && id && g_together && theirs == id && SceneId() == id && Now(kScriptMore) & 1) {  // the host decides
+        Write<std::uint32_t>(Exe() + kScriptMore, Now(kScriptMore) & ~1u);
+        g_hidden = true;
+    }
+    return r;
+}
+
+void __fastcall HookStart(void* script, std::int32_t number) {
+    const int before = Event();
+    g_start(script, number);
+    g_hidden = false;
+    if (!g_on || !number || before == number) return;
+    const Pose* peer = Peer();
+    if (!before) g_scene.Started(number, g_forThem, peer ? peer->eventCount : 0);
+    g_scenePlace = Now(kWorld) << 8 | Now(kRoom);
+    Log("story: scene %d of world %u room %u set %u starts%s", number, Now(kWorld), Now(kRoom), Now(kRoomSet),
+        g_forThem ? " with the other player's" : "");
+}
+
+void __fastcall HookTrigger(std::int32_t id, std::int32_t kind, void* info) {
+    if ((kind == 0 || kind == 4) && !(Now(kInCutscene) & kEventBit) && !Event())
+        g_talk = static_cast<std::uint32_t>(id) | (kind ? kKindMask : 0), g_talkAt = GetTickCount(), g_controls = false;
+    g_trigger(id, kind, info);
+    if (g_log && !Now(kLoading)) {
+        static std::int32_t was[2];
+        if (was[0] != id || was[1] != kind) Log("watch: trigger %X kind %d state %X more %X", id, kind, Now(kStateFlags), Now(kScriptMore));
+        was[0] = id, was[1] = kind;
+    }
+}
+
+std::uint64_t __fastcall HookGiveControls() { return Holds() ? kOpWait : g_giveControls(); }
+
+std::int32_t __fastcall HookSetOf(std::int32_t world, std::int32_t room) {
+    const std::uintptr_t from = reinterpret_cast<std::uintptr_t>(_ReturnAddress()) - Exe();
+    for (const std::uintptr_t at : kSetPicked)
+        if (from == at) Settle("before a load");
+    return g_setOf(world, room);
+}
+
+void Send(std::uint8_t kind, int part, std::uint32_t life, std::uint32_t number, const void* data, int size) {
+    StoryPacket p {kStoryMagic, kVersion, kind, static_cast<std::uint8_t>(part), life, number, g_answered, static_cast<std::uint16_t>(size)};
+    std::memcpy(p.data, data, size);
+    LinkSend(&p, kHead + size);
+}
+
+void HostFrame(std::uint32_t nowMs) {
+    if (!InPlay()) return void(g_fresh = true);
+    if (OverLoading()) return;
+    if (Now(kWorld) == kDive) return;
+    if (g_fresh) g_life = nowMs | 1, g_number = 0, g_fresh = false, g_edits.clear();
+    if (!Peer() || nowMs - g_sentAt < kEditsMs) return;
+    static std::uint32_t answered = 0;
+    std::uint8_t story[kStoryBytes];
+    Get(story);
+    const bool changed = !g_number || answered != g_answered || std::memcmp(story, g_sent, kStoryBytes) != 0;
+    if (!changed && nowMs - g_sentAt < kRepeatMs) return;
+    if (changed) ++g_number;
+    std::memcpy(g_sent, story, kStoryBytes);
+    answered = g_answered;
+    g_sentAt = nowMs;
+    for (int i = 0; i < kParts; ++i) Send(kWhole, i, g_life, g_number, story + i * kPart, (std::min)(kPart, kStoryBytes - i * kPart));
+}
+
+void FriendFrame(std::uint32_t nowMs) {
+    if (!InPlay() || Now(kWorld) == kDive || InDive(Peer())) return g_share.Off(), void(g_ask = false);
+    if (!g_haveTheirs || !Peer() || OverLoading()) return void(g_ask = false);
+    std::uint8_t story[kStoryBytes];
+    Get(story);
+    static std::uint32_t life = 0;
+    if (life != g_theirLife) g_share.Off(), life = g_theirLife;
+    if (!g_share.On()) {
+        g_ask = g_ownOk != g_theirLife && Ahead(story, g_theirs);
+        if (g_ask) return;
+        g_share.Begin(story);
+        Log("story: the host's from here on");
+    }
+    if (Event() || Now(kLoading) || Now(kInCutscene) & kEventBit || nowMs - g_sentAt < kEditsMs) return;
+    const auto& edits = g_share.Edits(story);
+    if (edits.empty()) return;
+    static std::uint32_t told = 0;
+    if (told != g_share.Number()) Log("story: %zu changes for the host", edits.size());
+    told = g_share.Number();
+    g_sentAt = nowMs;
+    Send(kEdits, 0, g_theirLife, g_share.Number(), edits.data(), static_cast<int>(edits.size() * sizeof(StoryEdit)));
+}
+
+void LogChanges(const Pose& mine) {
+    static std::uint32_t was[8];
+    const std::uint32_t now[8] = {Now(kEventNumber), Now(kInCutscene), Now(kScriptMore) & 0x3FFF, Now(kScriptState) & kScriptsStop,
+                                  Now(kEventLoading), Read<std::uint8_t>(Exe() + kSkipWanted), Now(kAppMode), Now(kRoomSet)};
+    if (std::memcmp(was, now, sizeof(now)) != 0)
+        Log("watch: %u/%u set %u: event %u (+%u) cutscene %X more %X stop %X skip %u mode %u", mine.world, mine.room, now[7], now[0],
+            now[4], now[1], now[2], now[3], now[5], now[6]);
+    std::memcpy(was, now, sizeof(now));
+    static std::uint8_t before[kStoryBytes];
+    std::uint8_t story[kStoryBytes];
+    Get(story);
+    char text[300];
+    int n = 0, changed = 0;
+    for (int i = 0; i < kStoryBytes; ++i)
+        if (story[i] != before[i] && ++changed && n < 270) n += std::snprintf(text + n, sizeof(text) - n, " %X:%02X>%02X", i, before[i], story[i]);
+    if (changed) Log("watch: %d story bytes:%s", changed, text);
+    std::memcpy(before, story, kStoryBytes);
+}
+
+}  // namespace
+
+bool InScene() { return SceneId() != 0; }
+
+void StoryInit(bool solo) {
+    g_log = GetEnvironmentVariableA("KH1COOP_STORY_LOG", nullptr, 0) != 0;
+    if (solo) return;
+    g_on = Hook(kRunScripts, reinterpret_cast<void*>(&HookRun), reinterpret_cast<void**>(&g_run)) &&
+           Hook(kStartEvent, reinterpret_cast<void*>(&HookStart), reinterpret_cast<void**>(&g_start)) &&
+           Hook(kTrigger, reinterpret_cast<void*>(&HookTrigger), reinterpret_cast<void**>(&g_trigger)) &&
+           Hook(kGiveControls, reinterpret_cast<void*>(&HookGiveControls), reinterpret_cast<void**>(&g_giveControls)) &&
+           Hook(kSetOf, reinterpret_cast<void*>(&HookSetOf), reinterpret_cast<void**>(&g_setOf));
+    if (!g_on) Log("story: OFF: each player has their own scenes and story");
+}
+
+void StoryPlace(Pose* mine) {
+    mine->set = static_cast<std::uint8_t>(Now(kRoomSet));
+    mine->event = mine->flags & kInRoom && mine->world != kDive ? static_cast<std::uint8_t>(SceneId()) : 0;
+    mine->eventCount = g_scene.count;
+    mine->skips = g_skips;
+    mine->eventPlaces = g_scene.places;
+    mine->talk = g_own == SceneShare::kTalk ? g_talk : Event() && Now(kScriptMore) & kStartedAt ? Now(kEventStarter) : 0;
+}
+
+// Another story from one frame to the next: it isn't something our player did, for the host to take over.
+void StoryLoaded() {
+    g_share.Off(), g_edits.clear();
+    g_haveTheirs = g_ask = false, g_comingParts = 0;  // friend: what we know may be the host's from before its own load
+    g_fresh = true;
+    Log("story: another save");
+}
+
+void StoryForget() {
+    g_share.Off(), g_edits.clear();
+    g_haveTheirs = g_ask = g_together = false;
+    g_comingParts = 0, g_withThem = g_skipNow = 0;
+    g_fresh = true;  // the next co-op game is another playthrough
+}
+
+void StoryFrame(const Pose& mine, std::uint32_t nowMs) {
+    if (g_log) LogChanges(mine);
+    if (!g_on) return;
+    if (!InPlay()) g_lastWorld = -1;
+    else if (mine.flags & kInRoom) g_lastWorld = mine.world;
+    const Pose* peer = Peer();
+    g_together = peer && peer->flags & kInRoom && mine.flags & kInRoom && peer->world == mine.world && peer->room == mine.room &&
+                 peer->set == mine.set && mine.world != kDive;
+    if (peer && peer->skips != g_skipsSeen) {
+        g_skipNow = g_withThem ? g_withThem : Opening() && InDive(peer) ? kOpening : 0;
+        g_skipsSeen = peer->skips;
+    }
+    if (SceneId() != g_skipNow) g_skipNow = 0;
+    if (Now(kLoading)) g_own = 0, g_talk = 0, g_hidden = false;
+    LinkHost() ? HostFrame(nowMs) : FriendFrame(nowMs);
+    static bool loading = false;
+    const bool load = Now(kLoading) != 0;
+    if (load && !loading) Settle("at a load");
+    else if (!load && !Event() && !(Now(kInCutscene) & kEventBit) && !(peer && peer->world == mine.world && peer->room == mine.room))
+        Settle("in passing");
+    loading = load;
+}
+
+void StoryHeard(const void* data, int len) {
+    StoryPacket p;
+    if (len < kHead || len > static_cast<int>(sizeof(p))) return;
+    std::memcpy(&p, data, len);
+    if (p.magic != kStoryMagic || p.version != kVersion || p.size != len - kHead) return;
+    if (p.kind == kEdits && LinkHost()) {
+        if (p.life != g_life || p.number == g_answered || !g_edits.empty() || p.size % sizeof(StoryEdit)) return;
+        g_edits.resize(p.size / sizeof(StoryEdit));
+        std::memcpy(g_edits.data(), p.data, p.size);
+        g_editsNumber = p.number;
+    } else if (p.kind == kWhole && !LinkHost() && p.part < kParts && p.size == (std::min)(kPart, kStoryBytes - p.part * kPart)) {
+        if (g_haveTheirs && p.life == g_theirLife && p.number <= g_theirNumber) return;
+        if (p.number != g_comingNumber || p.life != g_comingLife) g_comingParts = 0, g_comingNumber = p.number, g_comingLife = p.life;
+        std::memcpy(g_coming + p.part * kPart, p.data, p.size);
+        g_comingParts |= 1u << p.part;
+        if (g_comingParts != (1u << kParts) - 1) return;
+        std::memcpy(g_theirs, g_coming, kStoryBytes);
+        g_haveTheirs = true;
+        g_theirLife = p.life, g_theirNumber = p.number, g_theirAnswered = p.answered;
+    }
+}
+
+std::uint32_t SceneHeldMs() { return g_waits ? g_scene.HeldMs() : 0; }
+
+// They are still in the scene that brought us here.
+bool StillInScene(const Pose* peer) {
+    return g_on && peer && peer->event && peer->event == g_scene.Last() && (static_cast<std::uint32_t>(peer->world) << 8 | peer->room) == g_scenePlace;
+}
+
+std::uint32_t ComingMs(const Pose* peer) {
+    if (StillInScene(peer)) return LoadWait::kSceneMs;
+    return g_on && g_lastWorld == static_cast<int>(kDive) && Now(kWorld) != kDive && InDive(peer) ? LoadWait::kDiveMs : 0;
+}
+
+bool StoryAsks() { return g_ask; }
+void StoryAgree() { g_ownOk = g_theirLife, g_ask = false; }
+
+}  // namespace kh1coop

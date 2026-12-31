@@ -42,9 +42,11 @@ char g_dir[MAX_PATH] = {};  // no backslash at the end; empty = the Steam save i
 char g_file[kFileSize] = {};
 bool g_opening = false, g_tried = false, g_kept = false;
 void* g_ours = nullptr;
+void* g_real = nullptr;  // the game's own, on the player's Steam save
+bool g_use = true;       // the co-op one; false: a single player game, the game saves as always
 
 void* Current() { return Read<void*>(Exe() + kContainer); }
-bool IsSteamSave(void* c) { return *g_dir && c && c != g_ours && c == Current(); }
+bool IsSteamSave(void* c) { return g_use && *g_dir && c && c != g_ours && c == Current(); }
 
 // For the log: without the Windows user name.
 const char* Shown(const std::string& path) {
@@ -146,7 +148,7 @@ std::int32_t __fastcall HookWrite(void* container) {
 // game would write past its table, and it takes the entry of a failed write out of the list.
 std::int64_t __fastcall HookCard(std::int32_t fd, void* data, std::uint32_t size) {
     void* container = Current();
-    if (data && container && Read<std::int32_t>(Exe() + kCardMode) == 1 && !Read<std::int32_t>(Exe() + kCardLoose)) {
+    if (g_use && data && container && Read<std::int32_t>(Exe() + kCardMode) == 1 && !Read<std::int32_t>(Exe() + kCardLoose)) {
         const char* path = reinterpret_cast<const char*>(Exe() + kCardPath);
         const char* slash = std::strrchr(path, '/');
         const bool full = Call<FindFn>(kFindEntry)(container, slash ? slash + 1 : path) < 0;
@@ -234,12 +236,20 @@ void SaveFrame() {
     void* real = Current();
     if (!real) return;  // the game hasn't read its own yet
     g_tried = true;
+    g_real = real;
     if (const char* why = Open(real)) {
         Log("co-op saves: can't be used: %s. Nothing can be saved", why);
         Notice("Co op saves", "can not be used", "saving is off");
         return;
     }
-    Write<void*>(Exe() + kContainer, g_ours);
+    if (g_use) Write<void*>(Exe() + kContainer, g_ours);
+}
+
+bool SaveUse(bool coop) {
+    if (coop && !g_ours) return false;
+    g_use = coop;
+    if (void* now = coop ? g_ours : g_real) Write<void*>(Exe() + kContainer, now);
+    return true;
 }
 
 }  // namespace kh1coop

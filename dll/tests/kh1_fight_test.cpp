@@ -1,0 +1,164 @@
+// The rules of kh1_fight.hpp: who runs a room's enemies, hits over a bad line, enemies between two packets.
+#include <cstdio>
+#include <vector>
+
+#include "../src/kh1/kh1_fight.hpp"
+
+using namespace kh1coop;
+
+int g_failures = 0;
+void Check(bool ok, const char* what) {
+    std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
+    g_failures += !ok;
+}
+
+void Rooms() {
+    RoomRun h, f;
+    int ph = -1, pf = -1;
+    std::vector<std::pair<int, bool>> sh(8, {-1, false}), sf = sh;  // what each has said so far
+    const auto run = [&](int late) {  // each hears what the other said `late` frames ago
+        int unclear = 0;
+        for (int i = 0; i < 40; ++i) {
+            const auto th = sh[sh.size() - 1 - late], tf = sf[sf.size() - 1 - late];
+            h.Frame(true, ph, tf.first, tf.second), f.Frame(false, pf, th.first, th.second);
+            sh.push_back({ph, h.Runs()}), sf.push_back({pf, f.Runs()});
+            unclear += ph == pf && h.Runs() == f.Runs();
+        }
+        return unclear;
+    };
+    ph = 0x300, pf = 0x301, run(3);
+    Check(h.Runs() && f.Runs() && !f.Follows(), "different rooms: each runs its own");
+    ph = 0x301, run(3);
+    Check(!h.Runs() && f.Runs() && h.Follows(), "the host walks into the friend's fight: it goes on in the friend's game");
+    pf = 0x302, run(3);
+    Check(h.Runs() && f.Runs(), "the friend leaves: the host's game goes on with it");
+    pf = 0x301, run(3);
+    Check(h.Runs() && f.Follows(), "the friend comes back: the host's");
+    ph = pf = -1, run(3), ph = pf = 0x400;
+    const int unclear = run(6);
+    Check(h.Runs() && f.Follows() && unclear < 16, "both at once: the host's, after a moment");
+    ph = -1, run(3);
+    Check(!h.Runs() && f.Runs(), "the host loads: the friend's");
+}
+
+void Hits() {
+    HitLine a(111), b(222);
+    std::vector<int> got;
+    unsigned seed = 7;
+    const auto lost = [&seed] { return (seed = seed * 1103515245 + 12345) >> 16 & 1; };
+    const auto send = [&](HitLine& from, HitLine& to, bool drop) {
+        HitPacket p {};
+        from.Fill(&p);
+        if (!drop) to.Hear(p, [&](const Hit& h) { got.push_back(h.damage); });
+    };
+    for (int i = 0; i < 400; ++i) {
+        if (i < 200 && i % 5 == 0) { Hit h {}; h.damage = i / 5; a.Add(h); }
+        send(a, b, lost()), send(b, a, lost());
+    }
+    bool order = got.size() == 40;
+    for (std::size_t i = 0; order && i < got.size(); ++i) order = got[i] == static_cast<int>(i);
+    Check(order && a.Empty(), "every other packet lost: each hit arrives once, in order");
+    HitLine c(333);  // b's game starts again
+    got.clear();
+    Hit h {}; h.damage = 77; a.Add(h);
+    send(c, a, false), send(a, c, false), send(c, a, false), send(a, c, false);
+    Check(got.size() == 1 && got[0] == 77 && a.Empty(), "their game starts again: hits go on");
+    HitPacket p {};
+    for (int i = 0; i < 20; ++i) a.Add(h);
+    Check(a.Fill(&p) <= 1200 && p.count == kHitsInPacket, "a packet stays small");
+}
+
+Foe At(float x, std::uint8_t gen = 1) {
+    Foe f {};
+    f.id = 0x30001, f.gen = gen, f.x = x, f.hp = 10, f.maxHp = 10;
+    return f;
+}
+
+void Foes() {
+    FoeBuffer b;
+    std::uint32_t t = 5000;
+    const auto push = [&](std::vector<Foe> foes) {
+        FoePacket p {};
+        p.timeMs = t, p.count = static_cast<std::uint8_t>(foes.size());
+        for (std::size_t i = 0; i < foes.size(); ++i) p.foes[i] = foes[i];
+        b.Push(p, t + 900000);  // another clock
+    };
+    const auto x = [&] { float v = -1; b.Each(t + 900000, [&](const Foe& f) { v = f.x; }); return v; };
+    for (int i = 0; i < 60; ++i, t += 20) if (i % 3) push({At(i * 10.0f)});
+    t -= 20;
+    Check(std::fabs(x() - 540) < 1, "an enemy moves evenly through lost packets, a moment late");
+    for (int i = 0; i < 10; ++i) t += 20, push({At(5000, 2)});
+    Check(x() == 5000, "another one out of the same place isn't dragged over");
+    for (int i = 0; i < 10; ++i) t += 20, push({});
+    Check(x() == 5000, "missing for a moment: still there");
+    for (int i = 0; i < 10; ++i) t += 20, push({});
+    Check(x() == -1, "gone in their game: gone");
+    Foe bad = At(NAN); push({bad});
+    bad = At(1), bad.id = 0x20001; push({bad});
+    Check(x() == -1, "numbers that make no sense are left out");
+    t += 20;
+    Foe s = At(0); s.yaw = 31000; push({s});
+    t += 100, s.yaw = -31000, push({s});
+    t += 50;
+    float yaw = 0; b.Each(t + 900000, [&](const Foe& f) { yaw = f.yaw / 10000.0f; });
+    Check(std::fabs(yaw) > 3.0f, "turning goes the short way round");
+}
+
+void Bosses() {
+    Check(IsBoss(401) && IsBoss(538) && IsBoss(329) && IsBoss(506), "Guard Armor, Sephiroth, the Keyhole's Behemoth, Sabor: bosses");
+    Check(!IsBoss(301) && !IsBoss(349) && !IsBoss(510) && !IsBoss(528) && !IsBoss(600) && !IsBoss(-1), "a Shadow, a shark, Pinocchio, a cup: not");
+    Foe f {};
+    f.state = kFoeDead | kFoeSlow;
+    Check(Mate(f) == 0, "a boss falling in slow motion is nobody of the party");
+    f.state = kFoeSlow | 2 << 1;
+    Check(Mate(f) == 2, "Goofy meanwhile is still Goofy");
+    Check(WithShown(0x8243, Shown(0x8000), true) == 0x8000, "a boss's hand that comes loose can be hit in the other game too");
+    Check(WithShown(0x8000, Shown(0x8241), true) == 0x8241, "and no more once it is back");
+    Check(WithShown(0x8240, Shown(0x8003), false) == 0x8243, "an ordinary enemy only shows and hides");
+    BossFight b;
+    Check(!b.Frame(1, false, true, 0), "a fight without a boss");
+    Check(b.Frame(1, true, true, 100), "a boss comes");
+    Check(b.Frame(1, false, true, 60000), "away between two phases, the battle goes on: still his fight");
+    Check(b.Frame(1, true, false, 60100) && b.Frame(1, false, false, 60900) && !b.Frame(1, false, false, 61200), "beaten: over a moment later");
+    b.Frame(1, true, true, 70000);
+    Check(!b.Frame(2, false, true, 70016), "another room: over");
+}
+
+void Words() {
+    RoomWords w;
+    Check(w.Theirs(100, 1) && !w.Ours(100, 1), "theirs is beaten first: our copy's word isn't news");
+    Check(w.Theirs(100, 1) && !w.Ours(100, 1), "a second one after that: news again, once");
+    Check(w.Ours(100, 2) && !w.Theirs(100, 2), "our copy was first: once too");
+    Check(w.Ours(7, 0) && w.Theirs(8, 0), "two different words are two");
+    Check(w.Theirs(9, 0) && w.Theirs(9, 0) && !w.Ours(9, 0) && !w.Ours(9, 0) && w.Ours(9, 0), "two of the same: each counts");
+    w.Theirs(5, 5), w.Clear();
+    Check(w.Ours(5, 5), "another room: from the beginning");
+}
+
+static void Exp() {
+    OwedExp o;
+    int exp = 0;  // what the game counts
+    int copy = 0;
+    const auto enter = [&] { copy = exp, o.Copied(); };
+    const auto pay = [&] { if (o.Any()) exp += o.Pay(); };
+    enter(), o.Add(50, false), pay(), exp += 7;
+    o.Add(30, true), pay();
+    Check(exp == 87, "EXP: ours, theirs from afar, theirs from here");
+    exp = copy, o.Continued(), pay();
+    Check(exp == 50, "Continue: theirs from afar comes back, this room's doesn't");
+    exp = copy, o.Continued(), pay();
+    Check(exp == 50, "a second Continue: once, not twice");
+    enter(), exp = copy, o.Continued(), pay();
+    Check(exp == 50, "in the next room it is in the copy");
+    o.Add(20, false), o.Add(5, true), o.Continued(), pay();
+    Check(exp == 70, "not paid yet: still owed after a Continue");
+    o.Add(9, false), o.Clear(), pay();
+    Check(exp == 70, "another save: nothing is owed");
+}
+
+int main() {
+    Exp();
+    Rooms(), Hits(), Foes(), Bosses(), Words();
+    std::printf(g_failures ? "FAILED (%d)\n" : "PASS\n", g_failures);
+    return g_failures != 0;
+}
