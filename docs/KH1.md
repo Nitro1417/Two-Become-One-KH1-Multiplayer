@@ -210,16 +210,26 @@ both know; Load is the host's, and once the host has loaded a save the friend's 
 - **What a scene is.** A room's script file has numbered programs: 0 is the room itself, the others are scenes, started by
   exe+0x1A38A0; exe+0x2382524 is the one running. Not every scene has a number: a room's own program plays one when it
   opens, and examining something (exe+0x1A1A10, kind 4) can start one. Those count as scenes once PAUSE offers Skip Scene
-  (bit 0 of exe+0x2382594). Any other talk is each player's own.
+  (bit 0 of exe+0x2382594). A talk with somebody is each player's own, also if it can be skipped (`OnesOwnTalk`): joined, it put the other
+  player beside Tidus, and once into a wall (first playtest). What it changes in the story goes to both as ever.
 - **Together:** in the same version of the same room a scene that starts in one game starts in the other within half a
   second, with what it was started at (exe+0x238252C), which scripts ask for. A room's own scene runs in both by itself.
+- **The scripts' camera:** a scene started for the other player skips what the touched thing's script did before it. One part matters: taking
+  the camera (command 0x201, exe+0x1A75B0, bit 0x400 of exe+0x2382594). Without it the scene stood for ever at its first move of the camera:
+  the mushroom in the Secret Place (first playtest), and 54 starts in rooms of di, he, aw, tw. `Pose::holds` bit 6 says it was taken, bit 7 that the gauges were hidden.
 - **Waiting:** the script instruction that gives the controls back (exe+0x1A7660) may answer "again next frame", and so does
   ours until the other player has come to the same place (a minute at most). The end of a numbered scene waits as well,
   and a load waits up to 30 s for someone who is still in the scene that led there.
+- **Nobody sees a scene alone** (`SceneGate`, built 2026-12-31 after the first playtest, seen between two real games the same day): once a scene says it can be skipped, its
+  scripts stand still behind a black screen until the other player has come to its start too (they are told, F6 brings them). Circle goes back to the last
+  room, with the story put back to just before the scene. The other player reads "<name> waits to start an event" for as long as it lasts (`WaitedFor`). Not in the Dive, not for a match; on alone if the other one is gone, or is there for 10 s without it.
 - **Skipping:** the host only. PAUSE's choice sets exe+0x232DF89, taken by the scripts' step (exe+0x1A2320); the friend's
   game sets it when the host's did. Together, the friend's PAUSE has no Skip Scene; alone it does.
-- **The Dive to the Heart** is each player's own (weapon, questions: how Sora grows), except the opening movie, which the host skips for both. Who is through first waits for the
-  other on the black screen, five minutes at most.
+- **The Dive to the Heart** is each player's own (weapon, questions: how Sora grows), except the opening movie, which the host skips for both. Each of its platforms opens for both
+  at once (`DiveFrame`), and so does the island after it: who is through first waits on the black screen, five minutes at most.
+- In it each player also fights their own enemies and keeps what they find (shared, both games' came to both: first playtest on two PCs 2026-12-31), F6 doesn't
+  work, and Riku or Kairi takes Sora's place in the scenes too: the lessons in fighting are one long scene. The close-ups (the sword, shield and staff taken)
+  have a Sora of their own, actor 0x20003 with 408 joints for his face: `SceneOf` gives the twin of each playable joint there.
 - **One story:** 0xF6C bytes: script variables (exe+0x2DE9F60, 0xA80; 0x900 on is how far each world is), what stands where,
   trinities and magic (exe+0x2DEAF60, 0x400), each room's version (exe+0x2DEB3CC, 0xEC). The host's is sent when it changes and every
   2 s. The friend's own changes go to the host, which takes a byte if it is still as the friend knew it; how far a world is
@@ -271,7 +281,8 @@ both know; Load is the host's, and once the host has loaded a save the friend's 
   Mega-Potion, Mega-Ether or Megalixir counts for them as well, also from the main menu. The main menu's own list for one
   person's item doesn't have them.
 - **The gauge** beside Donald's and Goofy's: the game has five blocks (exe+0x2811A00, 0xDF0 each, switches at exe+0x28119E0);
-  the last is next to never used, so while the partner stands in the room it is a copy of a party gauge about them. The face is
+  the last is next to never used, so it is a copy of a party gauge about them. While they are in another room it looks at a likeness of our
+  own Sora with their numbers and face (`PartnerImage`); it used to go whenever one of the two went through a door. The face is
   the picture in a model's file (actor+0x140): three faces side by side (fine, hurt, beaten), exe+0x27F470 draws one.
 - **Riku's and Kairi's faces** (`kh1_face.cpp`, `kh1_faces.hpp`): their files have none. Read at each start from the player's own
   `Image/*/Recom.pkg`, nothing is shipped: Riku's three from Re:CoM's own gauge (FO0062, `UK_gauge.imz`), Kairi's portrait from its
@@ -311,7 +322,13 @@ both know; Load is the host's, and once the host has loaded a save the friend's 
     game alone; reach them by playing.
   - *Test switch:* `KH1COOP_TEST_HITS` = a file with "<id in hex> <damage>"; while it is there the game that runs that enemy hits him. `KH1COOP_TEST_MOVE` = a file with "<id in hex> <which script> <1 = at us, 2 = at them>": he does that move once.
     Versions from 15 on have most bosses standing ready without the story.
-  - Flashes and shock waves of a boss's attacks show in the other game if a script of his makes them (`kh1_cast.cpp`). His orbs and munny come out there only.
+  - Flashes and shock waves of a boss's attacks: some scripts of his are started in the other game too (`kh1_cast.cpp`), but his main script
+    runs in one game only. In the first two-PC playtest the Darkside's copy had no effect at all in 35 s of fighting. So whatever an enemy's
+    script makes out of his effect file is told too (`LimitAction` in `kh1_limit.cpp`), and a copy's own are matched with those and end with
+    them (`Gone`, `LimitCut`): one glow had stayed for good. Seen with the Darkside on the island 2026-12-31: every attack on both screens, nothing stays.
+  - In a scene the follower's enemies are moved by the scene alone (`SceneMoves`): a boss who acts in the scene after his fight was pulled to
+    where the other game's stood. Seen after the same fight.
+  - The size goes along too (`Foe::scale`): a Shadow in the floor is 0.06 high by its own script, and its copy stayed flat in every attack. His orbs and munny come out there only.
 - **Spells, and what enemies throw** (`kh1_cast.cpp`, played between two real games on one PC 2026-12-31). A copy only mirrors motions, so
   fire balls and breaths were missing on the other screen. Every spell of the party begins in exe+0x28F140 (`kCast`), every script an
   enemy starts beside its motions in 0x28F0A0 (`kMove`). Those calls are told to the other game (`kCastNews`) and made there again on the
@@ -485,8 +502,8 @@ Not yet played: a gift while they are in a menu, a full bag, a boss's orbs, Trin
 - **The other player's own Keyblade** (`kh1_blade.cpp`): Sora has 22, each a file (`xw_ex_5010.wpn` and on; names at exe+0x2D22D40+0x94F8, 0x58 apart). What he
   wears is the item in kCharacters+0x36; the item's record (+6) has the Keyblade's number, which is sent. Its mesh is loaded into our memory in every room and
   hung on the shown player. The game's step for a weapon's HD textures (exe+0x287360) only knows its own three places and crashes for any other: `HookTextures`.
-  Riku's own sword stands for the Kingdom Key (and for the first five: the dream's and the wooden sword). From number 6 on (`kFirstKeyblade`) the Keyblade is in
-  his hand and his sword's joints (187 to 201) are shrunk to nothing; while the file is on its way he has his own.
+  Riku's own sword stands for the Kingdom Key (number 1), and only while Sora has that in his hand (`RikusSword`). Any other weapon (2 to 4: the dream's, 5: the
+  wooden sword, then the Keyblades) is in his hand itself, and his sword's joints (187 to 201) are shrunk to nothing; while the file is on its way he has his own.
 - **Donald and Goofy have one set of gear and abilities** (`kh1_gear.hpp` the rules, `kh1_gear.cpp` the game; world guests too). The host's counts at first; then
   whatever either player changes in their menu goes to both when it closes. Two menus at once: only the pieces somebody changed are taken over.
   - Only what is worn is shared. The game counts worn pieces in the bag too, and shows max(0, bag - worn) as free (exe+0x2E8770): nothing is lost or doubled.
@@ -508,9 +525,11 @@ Each has a setting in `kh1coop.ini`; 0 turns it off.
   `LettersY`), and the fill routine (exe+0x17A640) counts in 1/16 of real pixels.
 - **In the main menu and on the Status screen** (`kh1_menu.cpp`; `MENU_FRIEND`): while one of the menu's functions runs, the party's list is one
   longer, by a character with the other player's sheet. Box, figure and Status page seen in the game 2026-12-31. Nothing of it stays when the function is done.
+- **Standing in the menu** (`MotionShown`): who opens the menu while running is shown standing, as in KH2.
 - **Shouts** (`kh1_voice.cpp`, `kh1_voice.hpp`; `BATTLE_VOICE`): the game asks exe+0x290080 for a line by number, only for our own Sora. The number goes with
   the pose and is said for the other player here. Riku has 20 lines in `xa_ex_1560.mdls` (0-10 attacks, 11-14 hurt, 15-19 talk). Kairi has none anywhere.
   Both directions asked for and said in the game 2026-12-31 (by the log: nobody has listened yet).
+  In the Dive to the Heart the game itself has no battle voices loaded (every entry of exe+0x2D37270 is -1): nobody shouts there.
 - **Sound** (`kh1_sound.cpp`; `SOUND_GUARD`): KH2's sound_guard; KH1 has the same engine (pointer at exe+0x2F11930).
 
 - **Save points** (`HookSolid`, `NearExamined` in `kh1_roam.cpp`): the "Save" prompt reaches about 50 units, and two players push each other 60 to 90 apart,
@@ -548,7 +567,8 @@ still on the world map gets 10 s to come along, and a line there says where the 
   both have a mer-form (next section). The big gauge has their face too. The main menu shows Riku or Kairi
   as well, with their name in place of "Sora" (`OwnName` in `kh1_target.cpp`, `HookText` in `kh1_config.cpp`).
 - Neither blinks or moves the mouth; their hair doesn't swing by itself.
-- Riku always has Soul Eater (`xa_ex_1560.mdls`), also on the islands; `xa_ex_1010.mdls` is him with the wooden sword,
+- Riku's model always has Soul Eater (`xa_ex_1560.mdls`); it is shown while Sora has the Kingdom Key in his hand, and shrunk to nothing
+  otherwise (`RikusSword`): empty hands before he gets it, the dream's weapon or the wooden sword as Sora holds them. `xa_ex_1010.mdls` is him with the wooden sword,
   `xa_ex_1011.mdls` probably another version of that. All three have the same skeleton.
 - Doors are each player's own. F6 brings you to the other player.
 - An enemy's scripts are shown in the other game ("Spells, and what enemies throw"), and so are the effects of his own program ("Worlds that change Sora", the Phantom); effects that hang on his motions alone may still be missing.

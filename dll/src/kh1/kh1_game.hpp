@@ -61,6 +61,7 @@ constexpr int kPos = 0x10;         // float x, y, z, 1
 constexpr int kForward = 0x20;     // float sin yaw, 0, cos yaw (the wanted one)
 constexpr int kFacing = 0x30;      // the same, as shown
 constexpr int kYaw = 0x3C;         // float
+constexpr int kScale = 0x40;       // float x, y, z: a Shadow in the floor is 0.06 high
 constexpr int kDrawPos = 0x50;     // the position the last frame was drawn at
 constexpr int kAlpha = 0x60;       // float, 0 = not to be seen
 constexpr int kCharacter = 0x130;  // u32: handle of who it is
@@ -78,9 +79,8 @@ constexpr int kMotionPlayed = 0x168;           // u32: which of the file's motio
 constexpr std::uintptr_t kItems = 0x2D22D38;    // pointer; item 1 first
 constexpr int kItemSize = 20, kItemWeapon = 6;  // i16
 constexpr int kWeaponWorn = 0x36;               // of kCharacters, u8: the item Sora wears (0x74 bytes a character)
-constexpr std::uintptr_t kBladeNames = 0x2D22D40 + 0x94F8;  // his weapons' files without ".wpn"
+constexpr std::uintptr_t kBladeNames = 0x2D22D40 + 0x94F8;  // his weapons' files without ".wpn"; from 1: the Kingdom Key, the dream's three, the wooden sword, then those he finds
 constexpr int kBladeNameSize = 0x58, kKeyblades = 22;
-constexpr int kFirstKeyblade = 6;  // from 1: the Kingdom Key, the three of the dream, the wooden sword, then those he finds
 constexpr int kCharacterSize = 0x74, kWornSlots = 0x1C, kItemKind = 2;  // how many accessories, then those; u8: 1 = accessory, 2 + who = their weapon
 constexpr int kLoadTo = 0x658;                  // of a load: where the file went
 constexpr int kHeld = 0x14C;                   // u32: handle; none, or bit 0x4000 of the actor's first field = plain hands
@@ -196,6 +196,11 @@ constexpr std::uint32_t kThreadOver = 8;
 constexpr Function kRunScripts {0x1A2320, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "scripts, a frame"};
 constexpr Function kStartEvent {0x1A38A0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "start a scene"};
 constexpr Function kTrigger {0x1A1A10, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x56, 0x48}, "talk to something"};
+// The scripts' own camera, which moves along only while this bit of kScriptMore is set. What somebody touches can take it before
+// it starts its scene (the mushroom in the Secret Place): without it that scene stands at its first move of the camera for ever.
+constexpr std::uint32_t kCameraTaken = 0x400;
+constexpr std::uint32_t kHudHidden = 0xC;  // of kStateFlags: 4 the command menu and the gauges, 8 the rest; the scene's end shows them again
+constexpr Function kTakeCamera {0x1A75B0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x48, 0x8B, 0x05, 0xCB, 0xD4, 0x3A}, "script: take the camera"};
 constexpr Function kGiveControls {0x1A7660, {0x48, 0x83, 0xEC, 0x48, 0x48, 0x8B, 0x05, 0x1D, 0xD4, 0x3A, 0x00, 0x48}, "script: controls back"};
 constexpr std::uintptr_t kStateFlags = 0x2867364;  // u32
 constexpr std::uint64_t kOpWait = 4;               // a script instruction's answer: the same one again next frame

@@ -157,6 +157,10 @@ static void Exp() {
 }
 
 int main() {
+    Check(!RikusSword(false, 1) && !RikusSword(false, 0) && RikusSword(true, 1) && RikusSword(true, 0) && !RikusSword(true, 2) && !RikusSword(true, 5) && !RikusSword(true, 6),
+          "Riku's sword: only where Sora has the Kingdom Key in his hand");
+    Check(std::fabs(ScaleOf(ScaleTold(0.06f)) - 0.06f) < 0.01f && ScaleOf(ScaleTold(1)) == 1 && std::fabs(ScaleOf(ScaleTold(0.89f)) - 0.89f) < 0.01f && !ScaleTold(6) && !ScaleTold(NAN) && !ScaleTold(-1),
+          "a Shadow is as flat here as it is there");
     Check(MotionUp(false, false) == kStands && MotionUp(false, true) == kFlies && MotionUp(true, false) == kGetsUp, "getting up: only a motion his set has");
     Exp();
     Rooms(), Hits(), Foes(), Bosses(), Words();

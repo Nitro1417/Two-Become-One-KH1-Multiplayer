@@ -13,6 +13,7 @@ struct Screen {
     bool low = false;  // near the bottom, clear of a menu in the middle
     bool onMap = false;  // low: above the world map's bar of buttons
     bool paused = false;  // over a PAUSE
+    bool black = false;  // nothing else is seen
     wchar_t title[80] = {}, line[80] = {}, items[2][40] = {};
 };
 

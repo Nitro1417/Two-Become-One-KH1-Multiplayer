@@ -6,7 +6,10 @@
 // What a summoned creature does (kh1_summon.cpp) is effects of its own file: the same way, as a sixth and a seventh set.
 // And what an enemy's own program makes, which only runs in one of the games (the Phantom's heart, whose colour says what hurts him,
 // and the numbers of his count): effects of that enemy's file, told by the game that runs it. What belongs to an attack or a hit is
-// made by both already; only what comes out of the actors' own step (kActorsStep) isn't.
+// made by both already; what comes out of the actors' own step (kActorsStep) isn't, nor what his scripts make (kActionStep): a boss's
+// main script runs in one game only, and the Darkside fought without any light on the other screen (2026-12-31).
+// Some scripts run in both games (kh1_cast.cpp). What they make is matched with what the other game tells, and goes when that goes:
+// such a script may be cut off here before it has put its lights out.
 #include <windows.h>
 
 #include <cmath>
@@ -56,12 +59,19 @@ struct Live {
     Effect e;
     int group;
     std::uint32_t ms = 0;   // when we made it
+    bool own = false;       // by a script or a thing that runs here too: that one moves it
+    bool action = false;    // by a script
 };
 std::vector<Live> g_ours, g_theirs;
 // Of enemies the other game runs, but made here by something an attack has put out, which both games play. Theirs of the same
 // kind at about the same time is this one, and not shown a second time.
 std::vector<Live> g_byItself;
-constexpr std::uint32_t kSameMs = 1500;
+constexpr std::uint32_t kSameMs = 1500, kOwnMs = 700;  // kOwnMs: for what made it here to end it by itself
+struct Late {
+    std::uintptr_t slot;
+    std::uint32_t born, due;
+};
+std::vector<Late> g_late;
 struct Waiting {
     EffectPacket p;
     std::uint32_t due;
@@ -70,7 +80,7 @@ std::deque<Waiting> g_waiting;
 std::uintptr_t g_holder = 0;
 std::uint16_t g_nextId = 1;
 std::uint32_t g_number = 0, g_heardNumber[kGroups] = {}, g_heardMs[kGroups] = {};
-bool g_on = false, g_making = false, g_by = false, g_actors = false;
+bool g_on = false, g_making = false, g_by = false, g_actors = false, g_action = false;
 int g_place = -1;
 
 using MakeFn = std::uintptr_t(__fastcall*)(std::uintptr_t, std::uint32_t, std::uint32_t);
@@ -111,22 +121,33 @@ void End(const Live& l) {
     if (Lives(l)) Call<void(__fastcall*)(std::uintptr_t)>(kEffectGone)(l.slot);
 }
 
-void MadeHere(std::uint32_t owner, std::uint32_t which) {
-    const std::uint32_t now = GetTickCount();
+// No longer named by their game.
+void Gone(const Live& l) {
+    if (!l.own) return End(l);
+    if (Lives(l)) g_late.push_back({l.slot, l.born, GetTickCount() + kOwnMs});
+}
+
+void MadeHere(std::uint32_t owner, std::uint32_t which, std::uintptr_t slot) {
+    const std::uint32_t now = GetTickCount(), born = Read<std::uint32_t>(slot + kEffectBorn);
     for (Live& l : g_theirs) {
-        if (!l.slot || l.e.owner != owner || l.e.which != which || now - l.ms > kSameMs) continue;
+        if (l.own || l.e.owner != owner || l.e.which != which || now - l.ms > kSameMs) continue;
         End(l);
-        l.slot = 0;
+        l.slot = slot, l.born = born, l.own = true, l.action = g_action;
         return;
     }
-    std::erase_if(g_byItself, [&](const Live& l) { return now - l.ms > kSameMs; });
+    std::erase_if(g_byItself, [&](const Live& l) { return now - l.ms > kSameMs && !(l.action && Lives(l)); });
     Live l {};
+    l.slot = slot, l.born = born, l.own = true, l.action = g_action;
     l.e.owner = owner, l.e.which = static_cast<std::uint16_t>(which), l.ms = now;
     g_byItself.push_back(l);
 }
-bool IsHere(const Effect& e) {
+bool IsHere(const Effect& e, int group) {
     for (auto l = g_byItself.begin(); l != g_byItself.end(); ++l)
-        if (l->e.owner == e.owner && l->e.which == e.which && GetTickCount() - l->ms <= kSameMs) return g_byItself.erase(l), true;
+        if (l->e.owner == e.owner && l->e.which == e.which && GetTickCount() - l->ms <= kSameMs) {
+            l->e = e, l->group = group;
+            g_theirs.push_back(*l);
+            return g_byItself.erase(l), true;
+        }
     return false;
 }
 
@@ -135,9 +156,10 @@ std::uintptr_t __fastcall HookMake(std::uintptr_t data, std::uint32_t which, std
     if (!slot || g_making || !g_on) return slot;
     int pack = 0;
     while (pack < kPacks && data != Pack(pack, true)) ++pack;
-    const std::uint32_t owner = pack == kFoe && g_actors ? FightWithEffects(data) : 0;
+    // In a scene both games have the whole of it, each at its own moment.
+    const std::uint32_t owner = pack == kFoe && (g_actors || g_action) && !(Read<std::uint32_t>(Exe() + kInCutscene) & kEventBit) ? FightWithEffects(data) : 0;
     if (pack == kFoe ? !owner : g_place < 0) return slot;
-    if (owner && FightFollows()) return MadeHere(owner, which), slot;
+    if (owner && FightFollows()) return MadeHere(owner, which, slot), slot;
     const std::uint32_t holder = g_holder ? FightName(g_holder) : 0;
     if (g_holder && !holder && pack != kFoe) return slot;
     std::erase_if(g_ours, [](const Live& l) { return !Lives(l); });
@@ -197,7 +219,7 @@ void Show(const EffectPacket& p) {
         if (l.group != p.group) return false;
         for (int i = 0; i < p.count; ++i)
             if (p.effects[i].id == l.e.id) return false;
-        return End(l), true;
+        return Gone(l), true;
     });
     for (int i = 0; i < p.count; ++i) {
         const Effect& e = p.effects[i];
@@ -205,16 +227,13 @@ void Show(const EffectPacket& p) {
         for (const Live& l : g_theirs)
             if (l.e.id == e.id) have = &l;
         if (have) {
-            Place(*have, e);
+            if (!have->own) Place(*have, e);
             continue;
         }
         const std::uintptr_t owner = e.pack == kFoe ? FightNamed(e.owner) : 0, holder = e.holder ? FightNamed(e.holder) : 0;
         const std::uintptr_t data = e.pack < kPacks ? Pack(e.pack, false) : owner ? FromHandle(Read<std::uint32_t>(owner + kEffects)) : 0;
         if (!data || (e.holder && !holder)) continue;
-        if (owner && IsHere(e)) {
-            g_theirs.push_back({0, 0, e, p.group, GetTickCount()});
-            continue;
-        }
+        if (owner && IsHere(e, p.group)) continue;
         g_making = true;
         const std::uintptr_t slot = holder && e.how & kBy ? g_makeBy(holder, e.which) : holder ? g_held(holder, data, e.which)
                                     : g_make(data, e.which, static_cast<std::uint32_t>(e.how & kBehind ? kEffectBehind : kEffectOrder));
@@ -230,10 +249,10 @@ void Show(const EffectPacket& p) {
 void Forget(bool gone) {
     if (!gone)
         for (const Live& l : g_theirs) End(l);
-    g_theirs.clear(), g_waiting.clear(), g_byItself.clear();
+    g_theirs.clear(), g_waiting.clear(), g_byItself.clear(), g_late.clear();
 }
 void Silent(int group) {
-    std::erase_if(g_theirs, [&](const Live& l) { return l.group == group && (End(l), true); });
+    std::erase_if(g_theirs, [&](const Live& l) { return l.group == group && (Gone(l), true); });
 }
 
 }  // namespace
@@ -241,6 +260,19 @@ void Silent(int group) {
 // Their creature's files are about to go: nothing may show anything out of them.
 void LimitDropCreature() {
     std::erase_if(g_theirs, [](const Live& l) { return (l.e.pack == kCreature || l.e.pack == kCalling) && (End(l), true); });
+}
+
+std::uint32_t LimitAction(std::uint32_t(__fastcall* step)(std::uintptr_t), std::uintptr_t task) {
+    const bool was = g_action;
+    g_action = true;
+    const std::uint32_t r = step(task);
+    g_action = was;
+    return r;
+}
+
+// The scripts of this enemy are cut off here: what they made and the other game never named goes too.
+void LimitCut(std::uint32_t owner) {
+    std::erase_if(g_byItself, [&](const Live& l) { return l.action && l.e.owner == owner && (End(l), true); });
 }
 
 void LimitInit() {
@@ -287,6 +319,7 @@ void LimitFrame(const Pose& mine, std::uint32_t nowMs) {
     }
     for (int g = 0; g < kGroups; ++g)
         if (GetTickCount() - g_heardMs[g] > kSilentMs) Silent(g);
+    std::erase_if(g_late, [](const Late& l) { return static_cast<std::int32_t>(GetTickCount() - l.due) >= 0 && (End({l.slot, l.born, {}, 0}), true); });
 }
 
 }  // namespace kh1coop

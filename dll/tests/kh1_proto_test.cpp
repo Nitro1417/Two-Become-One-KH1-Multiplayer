@@ -110,6 +110,7 @@ void TestMeter() {
 }
 
 int main() {
+    Check(MotionShown(2, true) == 0 && MotionShown(3, true) == 0 && MotionShown(2, false) == 2 && MotionShown(0x75, true) == 0x75, "who opens the menu in the middle of a run stands there");
     TestMeter();
     TestRetarget();
     // An even walk (1 unit per ms... every 16 ms), delivered 40..70 ms late, one in seven lost, some swapped.
@@ -267,6 +268,13 @@ int main() {
         int moves = 0;
         for (int i = 0; i < 200; ++i) moves += wall.Frame(1, 0, 0, 0, true, 0, 0, &dx, &dz);
         Check(moves > 5 && moves * StepApart::kMost <= StepApart::kClear, "against a wall, or followed, it gives up");
+    }
+    {
+        WaitedFor waited;
+        Check(!waited.Frame(true, true, 1000) && !waited.Frame(true, true, 2000), "a short wait isn't announced");
+        Check(waited.Frame(true, true, 2500) && !waited.Frame(true, true, 9000), "a longer one is, once");
+        Check(!waited.Frame(true, false, 18000) && waited.Frame(true, true, 18100), "and again while it lasts, when it can be seen");
+        Check(!waited.Frame(false, true, 18200) && !waited.Frame(true, true, 40000), "the next wait starts anew");
     }
     {
         WentDown down;

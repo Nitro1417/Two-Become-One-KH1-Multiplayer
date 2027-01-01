@@ -209,6 +209,8 @@ void Follow(std::uintptr_t a, Slot& s) {
     std::memset(reinterpret_cast<void*>(a + kForward), 0, 4 * sizeof(float));  // the wish to go somewhere: theirs decides
     Write(a + kYaw, yaw);
     Write(a + kYawWanted, yaw);
+    for (int k = 0; IsFoe(a) && k < 3; ++k)
+        if (f.scale[k]) Write(a + kScale + 4 * k, ScaleOf(f.scale[k]));
     std::memset(reinterpret_cast<void*>(a + kVelocity), 0, 6 * sizeof(float));
     // Guard Armor's hands can't be hit until his script lets them loose, and that runs in their game only.
     Write<std::uint32_t>(a, WithShown(Read<std::uint32_t>(a), f.shown, IsFoe(a) && IsBoss(WhoIs(a))));
@@ -218,6 +220,10 @@ void Follow(std::uintptr_t a, Slot& s) {
     s.motion = f.motion, s.count = f.motionCount;
     Call<MotionFn>(kPlayMotion)(a, f.motion, kBlend);
 }
+
+// A scene of ours moves them itself, and waits for their motions to end: copying theirs, it waited for good (the cups, 2026-12-31).
+// So did a boss who acts in the scene after his fight: he was pulled to where theirs stood, and his motions began anew (2026-12-31).
+bool SceneMoves() { return Read<std::uint32_t>(Exe() + kInCutscene) & kEventBit; }
 
 void __fastcall HookStep(std::uintptr_t a) {
     const int i = IndexOf(a);
@@ -232,6 +238,10 @@ void __fastcall HookStep(std::uintptr_t a) {
         LetEnd(a, s);
     }
     if (s.ending) KeepEnding(a, s);
+    if (g_run.Follows() && SceneMoves()) {
+        s.motion = 0xFFFF;
+        return g_step(a);
+    }
     if (!g_run.Follows() || s.ending || s.steps <= kWarm) return g_step(a);
     if (!s.copy) return DropHits(a);  // not known there: it waits
     // A boss takes his last hit only between two moves, so his copy can't end when it should. It does what theirs does to
@@ -264,9 +274,6 @@ void TakeForMate(const Hit& h) {
     Log("fight: %d %s for one of the party from the other player: %u", h.damage, h.target == kHealGift ? "HP" : "MP", now);
 }
 
-// A scene of ours moves them itself, and waits for their motions to end: copying theirs, it waited for good (the cups, 2026-12-31).
-bool SceneMoves() { return Read<std::uint32_t>(Exe() + kInCutscene) & kEventBit; }
-
 void __fastcall HookPartyStep(std::uintptr_t a) {
     const int i = IndexOf(a);
     if (!g_on || i < 0 || !g_run.Follows() || !MateOf(a) || !SlotOf(i).copy) return g_partyStep(a);
@@ -292,9 +299,10 @@ void __fastcall HookPartyStep(std::uintptr_t a) {
 std::uint32_t __fastcall HookAction(std::uintptr_t task) {
     const std::uintptr_t a = FromHandle(Read<std::uint32_t>(task + kActionOf)), script = Read<std::uintptr_t>(task + kActionScript);
     const PreyScope prey(g_on && IndexOf(a) >= 0 && IsFoe(a) ? a : 0);
-    if (CastShows(a)) return CastStep(a, g_action, task);
+    if (CastShows(a)) return CastStep(a, [](std::uintptr_t t) { return LimitAction(g_action, t); }, task);
     const int i = IndexOf(a);
-    if (!g_on || !g_run.Follows() || i < 0 || !(IsFoe(a) ? !SlotOf(i).ending : MateOf(a) && SlotOf(i).copy && !SceneMoves())) return g_action(task);
+    if (!g_on || !g_run.Follows() || i < 0 || SceneMoves() || !(IsFoe(a) ? !SlotOf(i).ending : MateOf(a) && SlotOf(i).copy)) return LimitAction(g_action, task);
+    if (IsFoe(a)) LimitCut(Read<std::uint32_t>(a + kId));
     if (script) Call<StepFn>(kFreeScript)(script), Write<std::uintptr_t>(task + kActionScript, 0);
     return 4;
 }
@@ -326,7 +334,7 @@ std::uintptr_t __fastcall HookMakeHit(std::uintptr_t attack, std::uintptr_t vict
             if (rec) FightHeal(Read<std::int32_t>(rec + kHitDamage));
             return ForNothing(rec);
         }
-        if (!g_run.Runs() || j < 0) return ForNothing(g_makeHit(attack, victim));
+        if (!g_run.Runs() || !g_run.Together() || j < 0) return ForNothing(g_makeHit(attack, victim));
         const std::uintptr_t rec = g_makeHit(attack, victim);
         if (rec && g_hits) {
             const Hit h = Told(rec, kAtPlayer, 0, Read<std::uint32_t>(by + kId));
@@ -379,7 +387,7 @@ std::uint32_t __fastcall HookCanBeHit(std::uintptr_t a) {
 void Gift(int exp, bool hereToo = false) {
     if (g_giving || !g_on || exp <= 0) return;
     if (Down()) g_owed.Add(exp, true);  // the game gives none to somebody knocked out
-    if (!g_hits || (g_run.Together() && !hereToo) || !LinkNewest()) return;
+    if (!g_hits || (g_run.Together() && !hereToo) || !LinkNewest() || Read<std::uint32_t>(Exe() + kWorld) == kDive) return;  // (there they beat the same ones)
     Hit h {};
     h.target = kExpGift, h.damage = exp;
     g_hits->Add(h);
@@ -488,6 +496,7 @@ void SendFoes(const Pose& mine) {
         f.x = Read<float>(a + kPos), f.y = Read<float>(a + kPos + 4), f.z = Read<float>(a + kPos + 8);
         f.yaw = static_cast<std::int16_t>(WrapAngle(Read<float>(a + kYaw)) * 10000);
         f.hitType = static_cast<std::uint16_t>(s.hitType);
+        for (int k = 0; k < 3; ++k) f.scale[k] = ScaleTold(Read<float>(a + kScale + 4 * k));
         if (Read<float>(Exe() + kSpeed) < 0.5f) f.state |= kFoeSlow;
         if (g_log && f.hp != s.now.hp) Log("fight: %X/%u HP %u > %u (type %X)", s.id, s.gen, s.now.hp, f.hp, s.hitType);
         s.now = f;
@@ -727,7 +736,8 @@ void FightFrame(const Pose& mine, std::uint32_t nowMs) {
     const Pose* peer = LinkNewest();
     // In the Game Over menu the room is still loaded, but nobody plays it.
     const auto placeOf = [](const Pose& p) { return p.flags & kInRoom && (p.hp || p.field) ? p.world << 8 | p.room : -1; };
-    const int place = placeOf(mine), theirs = peer ? placeOf(*peer) : -1;
+    // In the Dive to the Heart each player is at their own point of the lessons, with their own enemies: shared, both games' came to both.
+    const int place = placeOf(mine), theirs = peer && peer->world != kDive ? placeOf(*peer) : -1;
     if (peer && !LinkHost()) g_times = std::clamp<int>(peer->enemyHp, 1, 3);
     if (place != g_place) g_place = place, g_roomSince = nowMs, g_foes.Clear(), g_done.clear(), g_asked.clear(), g_lastWords.clear(), g_words.Clear();
     const bool ran = g_run.Runs(), followed = g_run.Follows();
@@ -776,7 +786,7 @@ void FightFrame(const Pose& mine, std::uint32_t nowMs) {
         given = peer->hp, givenMp = peer->mp;
         const std::uint32_t ailments = Read<std::uint32_t>(them + kAilments) & ~(kFalling | kKnockedOut);
         Write<std::uint32_t>(them + kAilments, peer->hp ? ailments : ailments | kKnockedOut);
-        Write<std::uint32_t>(them + kStatus, (Status(them) & ~kTeamBits) | (g_run.Runs() ? kTeamParty : 0));
+        Write<std::uint32_t>(them + kStatus, (Status(them) & ~kTeamBits) | (g_run.Runs() && g_run.Together() ? kTeamParty : 0));
     }
     if (g_owed.Any() && mine.field && mine.hp && Sora()) {
         const int exp = g_owed.Pay();

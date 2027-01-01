@@ -20,7 +20,7 @@ constexpr bool TagsDiffer() {
     return true;
 }
 static_assert(TagsDiffer(), "two messages begin alike: whoever looks first takes both");
-constexpr std::uint16_t kVersion = 16;            // raised when Pose changes: both players need the same
+constexpr std::uint16_t kVersion = 17;            // raised when Pose or a rule of the two changes: both players need the same
 constexpr int kMotionSlots = 352;                 // a .mset's slot table
 
 enum class Character : std::uint8_t { kSora, kRiku, kKairi, kCount };
@@ -58,7 +58,9 @@ struct Pose {
     std::uint32_t talk;       // who or what it was started at, 0 = nothing
     std::uint8_t defence;     // Sora's, for what enemies do to them in the other game
     std::uint8_t enemyHp;     // 1 to 3: the host's Enemy HP
-    std::uint8_t holds;       // bit 0: the Keyblade is out; bit 1: Aero blows around them; bit 2: hovers (flying, swimming); bit 3: their main menu is open
+    std::uint8_t holds;       // bit 0: the Keyblade is out; bit 1: Aero blows around them; bit 2: hovers (flying, swimming); bit 3: their main menu is open;
+                              // bit 4: has come to the start of the room's scene; bit 5: waits there for the other player (SceneGate);
+                              // bit 6: the scripts had the camera as the scene started; bit 7: and the gauges were hidden
     std::uint8_t blade;       // which Keyblade they wear, from 1; 0 = none
     char name[21];
     std::uint16_t number;     // of this pose: a gap is a lost one (LinkMeter)
@@ -77,6 +79,10 @@ inline bool Valid(const Pose& p) {
            std::fabs(p.x) < 1e6f && std::fabs(p.y) < 1e6f && std::fabs(p.z) < 1e6f && std::fabs(p.yaw) < 100.0f &&
            p.motion < kMotionSlots;
 }
+
+// The main menu stops our player in the middle of a step, and the other game would have them walk on the spot: they stand there.
+// 0 to 3: standing and the ways to walk and run.
+constexpr std::uint32_t MotionShown(std::uint32_t motion, bool menu) { return menu && motion <= 3 ? 0 : motion; }
 
 inline float WrapAngle(float a) {
     constexpr float kPi = 3.14159265f;
@@ -236,6 +242,23 @@ public:
 
 private:
     bool stood_ = false;
+};
+
+// The other player stands still until ours comes to the same scene, or through the same platform of the Dive. Ours is told, and
+// again every so often for as long as it lasts (the KH2 mod's line stays up until both have accepted).
+class WaitedFor {
+public:
+    static constexpr std::uint32_t kAfterMs = 1500, kEveryMs = 15000;  // most waits are over before that: both were on their way
+    bool Frame(bool waits, bool canSee, std::uint32_t nowMs) {
+        if (!waits) return on_ = false;
+        if (!on_) on_ = true, next_ = nowMs + kAfterMs;
+        if (!canSee || static_cast<std::int32_t>(nowMs - next_) < 0) return false;
+        return next_ = nowMs + kEveryMs, true;
+    }
+
+private:
+    bool on_ = false;
+    std::uint32_t next_ = 0;
 };
 
 // Two players who come out of the same door stand in each other. For a moment after either appears, each goes half of what

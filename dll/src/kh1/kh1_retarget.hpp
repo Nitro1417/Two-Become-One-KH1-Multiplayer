@@ -30,7 +30,8 @@ struct FileJoint {
 static_assert(sizeof(FileJoint) == 0x30);
 
 struct JointPair {
-    std::uint8_t body, sora;
+    std::uint8_t body;
+    std::uint16_t sora;
 };
 
 struct BodyMap {
@@ -101,6 +102,22 @@ struct MerPairs {
 };
 inline constexpr MerPairs kKairiMerPairs {kKairiPairs};
 inline constexpr MerPairs kRikuMerPairs {kRikuPairs};
+// The Sora of the story scenes (actor 0x20003 in the Dive), who can move his face: the same rest, one joint fewer before the
+// neck's place and 116 more in the face. Every joint the pairs name has its twin there.
+constexpr int kSceneJoints = 408;
+constexpr int SceneOf(int sora) { return sora <= 101 ? sora : sora <= 150 ? sora - 1 : sora >= 195 ? sora + 115 : -1; }
+template <std::size_t N>
+struct ScenePairs {
+    JointPair pairs[N] {};
+    constexpr explicit ScenePairs(const JointPair (&from)[N]) {
+        for (std::size_t i = 0; i < N; ++i) pairs[i] = {from[i].body, static_cast<std::uint16_t>(SceneOf(from[i].sora))};
+    }
+};
+inline constexpr ScenePairs kKairiScenePairs {kKairiPairs};
+inline constexpr ScenePairs kRikuScenePairs {kRikuPairs};
+constexpr BodyMap InScenes(BodyMap m, const JointPair* pairs) { return m.soraJoints = kSceneJoints, m.pairs = pairs, m; }  // (its legs have the same numbers)
+constexpr BodyMap kKairiSceneMap = InScenes(kKairiMap, kKairiScenePairs.pairs), kRikuSceneMap = InScenes(kRikuMap, kRikuScenePairs.pairs);
+static_assert(SceneOf(50) == 50 && SceneOf(104) == 103 && SceneOf(150) == 149 && SceneOf(205) == 320 && SceneOf(292) == kSceneJoints - 1);
 constexpr BodyMap kKairiMerMap = {kMerJoints, 221, kKairiMerPairs.pairs, kKairiMerPairs.count, 2, 2, {}, {}, 0, -1, {-1, -1}, true, {35, 17}};
 constexpr BodyMap kRikuMerMap = {kMerJoints, 227, kRikuMerPairs.pairs, kRikuMerPairs.count, 2, 2, {}, {}, 0, -1, {-1, -1}, true, {42, 11}};
 

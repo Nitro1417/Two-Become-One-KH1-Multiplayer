@@ -11,9 +11,14 @@ namespace kh1coop {
 // the faster one waits where it gives the controls back and at its end (as the KH2 mod's scene_sync.cpp). A scene is one of
 // the room's numbered programs, or one of the two below. Plain talk with somebody is no scene: each player has their own.
 // `count` goes up with each scene a game starts by itself: one started for the other player is no news to them.
+constexpr std::uint32_t kKindMask = 0x80000000;  // of what our player talked to or examined: it was a thing, not somebody
+// A talk with somebody is each player's own: joined, it put the other one beside whoever was talked to, once into a wall, for a few
+// words on the beach (first playtest). What such a talk starts that has a number is a scene like any other.
+inline bool OnesOwnTalk(std::uint32_t talk) { return talk && !(talk & kKindMask); }
+
 class SceneShare {
 public:
-    static constexpr int kTalk = 254;  // came from talking to or examining something, and can be skipped
+    static constexpr int kTalk = 254;  // came from examining something, and can be skipped
     static constexpr int kOwn = 255;   // the room's own program: it runs in both games by itself, never started for the other
     static constexpr int kGraceFrames = 30;              // most scenes start in both games by themselves: a load, both walk in
     static constexpr std::uint32_t kLongestMs = 60000;   // at one place
@@ -60,6 +65,37 @@ private:
     std::uint32_t since_ = 0, heldMs_ = 0;
 };
 
+// Whoever comes to a story scene first waits at its very start until the other player is there too, as at a story spot in the KH2 mod.
+// A scene is one the game offers to skip (`story`), which it says in its first steps. Our player may call it off.
+class SceneGate {
+public:
+    static constexpr std::uint32_t kAloneMs = 10000;  // in the same room and still not in it: their game doesn't have this one
+    // there: the other player is in the game somewhere; together: in this room; theyCame: to the start of a scene of it.
+    bool Holds(int scene, bool story, bool there, bool together, bool theyCame, std::uint32_t nowMs) {
+        if (!scene) return came_ = open_ = left_ = met_ = false;
+        if (!came_ && !story) return false;
+        if (!came_) came_ = true, since_ = nowMs;
+        if (left_) return true;  // until the room is gone
+        if (open_) return false;
+        if (together && !met_) metAt_ = nowMs;
+        met_ = together;
+        why_ = !there ? "nobody to wait for" : together && theyCame ? "both are here" : together && nowMs - metAt_ >= kAloneMs ? "they don't get it" : nullptr;
+        return !(open_ = why_ != nullptr);
+    }
+    void GoOn() { open_ = true, why_ = "our player goes on alone"; }
+    void Leave() { left_ = true; }
+    bool Came() const { return came_ && !left_; }
+    bool Waits() const { return came_ && !open_; }
+    bool Leaves() const { return left_; }
+    std::uint32_t Since() const { return since_; }
+    const char* Why() const { return why_ ? why_ : ""; }
+
+private:
+    bool came_ = false, open_ = false, left_ = false, met_ = false;
+    std::uint32_t since_ = 0, metAt_ = 0;
+    const char* why_ = nullptr;
+};
+
 // The story in the save: one row of bytes (story variables, how far each world is, what stands where, each room's version).
 // The host's is the story of both; what the friend's own scripts change goes to the host and comes back with the rest. Both
 // write the same bytes in a scene they see together, so most changes meet the same change.
@@ -94,9 +130,10 @@ inline bool Ahead(const std::uint8_t* mine, const std::uint8_t* theirs) {
 class StoryCalm {
 public:
     static constexpr std::uint32_t kStartMs = 600;  // longer than the other game waits before it joins
-    // The story to send now.
-    const std::uint8_t* Frame(const std::uint8_t* story, bool inScene, bool loads, std::uint32_t nowMs) {
+    // The story to send now. waits: at the scene's start (SceneGate), however long.
+    const std::uint8_t* Frame(const std::uint8_t* story, bool inScene, bool loads, std::uint32_t nowMs, bool waits = false) {
         if (inScene && !was_) since_ = nowMs, first_ = have_;
+        if (waits) since_ = nowMs;
         was_ = inScene;
         if (!inScene) std::memcpy(calm_, story, kStoryBytes), have_ = true;
         else if (loads || nowMs - since_ >= kStartMs) first_ = false;
@@ -104,6 +141,7 @@ public:
     }
     bool Calm() const { return !was_ || first_; }   // that story is from outside a scene
     bool Starts() const { return was_ && first_; }  // ... from just before the one that has begun
+    const std::uint8_t* Before() const { return have_ && was_ ? calm_ : nullptr; }  // in a scene: the story from just before it
     void Forget() { have_ = was_ = first_ = false; }
 
 private:

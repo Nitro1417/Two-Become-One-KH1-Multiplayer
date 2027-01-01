@@ -1,7 +1,7 @@
 # Two Become One: Kingdom Hearts 1
 
 Online co-op for Kingdom Hearts Final Mix (PC, Steam). The host plays Sora, the friend plays Riku or Kairi.
-Early version: story, enemies, bosses, spells, summons, EXP, munny and drops are shared, each player walks around freely and F6 brings you together. Played between two games on one PC so far, not yet on two PCs; what is still open: [docs/KH1_FEATURES.md](docs/KH1_FEATURES.md).
+Early version: story, enemies, bosses, spells, summons, EXP, munny and drops are shared, each player walks around freely and F6 brings you together. First played on two PCs 2026-12-31; what is still open: [docs/KH1_FEATURES.md](docs/KH1_FEATURES.md).
 
 You don't install this by itself: the Two Become One launcher downloads and updates it when you pick Kingdom Hearts.
 The launcher comes with the [KH2 mod](https://github.com/Nitro1417/Two-Become-One-KH2-Multiplayer).

@@ -60,6 +60,7 @@ bool PartnerInit();
 void PartnerFrame(const Pose* partner, const Pose& mine, std::uint32_t nowMs);  // null = nobody to show
 
 bool InScene();                  // a story scene is running, or a talk
+bool StoryTalks();  // to somebody, which is each player's own
 struct Matrix;
 void TagInit();
 void TagOpen(bool open);          // every frame: their menu is open
@@ -138,7 +139,7 @@ void GrabEnds(std::uintptr_t actor);                              // their own m
 std::uintptr_t PartnerActor();   // their character in this room, 0 = none
 bool RoomCloses();               // nothing may be spawned any more
 bool IsPartner(std::uintptr_t actor);  // that one, or its image
-std::uintptr_t PartnerImage(const Pose& mine);  // what their gauge and face look at, also while that one is away; 0 = not here
+std::uintptr_t PartnerImage(const Pose& mine);  // what their gauge and face look at, also while that one is away or in another room; 0 = nobody
 void PartnerNumbers(const Pose& p);  // its battle numbers, to be hit by
 std::uintptr_t PartnerSpace();   // 0x4000 bytes the game can have handles of, 0 = none
 
@@ -172,6 +173,8 @@ void LimitInit();               // ... and the blaze of their special attacks (k
 void LimitFrame(const Pose& mine, std::uint32_t nowMs);
 bool LimitHeard(const void* data, int len);
 void LimitDropCreature();
+std::uint32_t LimitAction(std::uint32_t(__fastcall* step)(std::uintptr_t), std::uintptr_t task);  // a script of somebody's, a frame: its effects are told
+void LimitCut(std::uint32_t owner);  // that enemy's scripts are cut off here
 void SummonInit();
 void SummonFrame(const Pose& mine, std::uint32_t nowMs);  // whom they have summoned (kh1_summon.cpp)
 bool SummonHeard(const void* data, int len);
@@ -208,6 +211,7 @@ void FaceInit();                // the face in it (kh1_face.cpp)
 void OwnFace(Character who);    // each frame: our own player's
 void OwnName(Character mine);   // each frame: "Sora" in the menus
 void GiveFace(std::uintptr_t actor, Character who);  // each frame, to the other player's character
+std::uint32_t FaceAway(Character who);  // handle of their picture while they are elsewhere, 0 = none
 
 void SaveInit(bool coop);  // the co-op save file instead of the player's own (kh1_save.cpp)
 void SaveFrame();
@@ -257,6 +261,10 @@ void StoryPlace(Pose* mine);
 void StoryFrame(const Pose& mine, std::uint32_t nowMs);
 void StoryHeard(const void* data, int len);  // a packet that is no Pose
 std::uint32_t SceneHeldMs();                 // how long we have waited at a scene's end for the other player, 0 = we don't
+std::uint32_t SpotHeldMs();                  // ... at a scene's start (SceneGate)
+void SpotLeave();                            // our player doesn't want to wait: back to the last room, or on alone if there is none
+bool RoamCanGoBack();
+bool RoamGoBack();                           // to the room we were in before this one
 std::uint32_t ComingMs(const Pose* peer);    // at a load: they aren't here yet but will come; for how long to wait
 bool StillInScene(const Pose* peer);
 bool StoryAsks();                            // our save is further than the host's: the player has to agree (StoryAgree)

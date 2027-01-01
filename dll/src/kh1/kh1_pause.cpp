@@ -71,7 +71,7 @@ std::int64_t __fastcall HookMenu() {
 void __fastcall HookPad() {
     g_pad();
     g_buttons |= Now(kPressed);
-    if (g_held) Press(false);  // only the screen's own choices end it
+    if (g_held || SpotHeldMs()) Press(false);  // only the screen's own choices end it
     if (!g_inside) return FlightPause();
     if (++g_reads > 2) FrameWork();  // the loop runs without the frame call we get otherwise
     if (Up() && !Wanted()) Press(true);

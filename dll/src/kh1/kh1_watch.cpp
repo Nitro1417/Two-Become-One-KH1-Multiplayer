@@ -15,6 +15,7 @@ namespace {
 using namespace game;
 
 constexpr std::uint32_t kWaitShownMs = 1000;  // a short wait says nothing
+constexpr std::uint32_t kSpotPickMs = 500;    // ... nor is one that got us to the scene
 constexpr std::uint32_t kNoPickMs = 1500;     // a press meant for the fight is no choice
 
 LinkWatch g_watch;
@@ -73,9 +74,16 @@ void WatchFrame(std::uint32_t nowMs) {
     } else {
         PauseHold(false);
         g_upSince = 0;
-        TakeButtons();
+        const std::uint32_t pressed = TakeButtons(), back = Call<bool(__fastcall*)()>(kCircleConfirms)() ? 0x4000 : 0x2000;
+        const std::uint32_t spot = state == LinkWatch::kConnected ? SpotHeldMs() : 0;
+        if (spot >= kSpotPickMs && pressed & back) SpotLeave();
         const bool scene = SceneHeldMs() || StillInScene(LinkNewest());
-        if ((std::max)(LoadHeldMs(), SceneHeldMs()) >= kWaitShownMs && state == LinkWatch::kConnected) {
+        if (spot) {  // nothing of it may be seen before, so at once
+            s.kind = Screen::kWait, s.black = true;
+            const Pose* peer = LinkNewest();
+            std::swprintf(s.title, 80, peer && peer->holds & 32 ? L"%hs is waiting at another story event" : L"Waiting on %hs to come here too", PeerName());
+            std::swprintf(s.line, 80, L"%ls: %ls", back == 0x2000 ? L"B / Circle" : L"A / Cross", RoamCanGoBack() ? L"go back to the last room" : L"go on alone");
+        } else if ((std::max)(LoadHeldMs(), SceneHeldMs()) >= kWaitShownMs && state == LinkWatch::kConnected) {
             s.kind = Screen::kWait;
             std::swprintf(s.title, 80, scene ? L"Waiting on %hs to finish the scene" : ComingMs(LinkNewest()) ? L"Waiting on %hs to come here too" : L"Waiting on %hs to load in", PeerName());
             std::swprintf(s.line, 80, L"You'll continue together");

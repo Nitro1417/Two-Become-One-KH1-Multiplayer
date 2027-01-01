@@ -2,6 +2,7 @@
 // KH1 co-op: one set of enemies for two players in the same room. The game that runs the room says where its enemies are and
 // what they do; the other one's follow it. Pure logic, no game reads: tests/kh1_fight_test.cpp. The game's side: kh1_fight.cpp.
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -16,6 +17,10 @@ constexpr std::uint8_t kMateOut = 0x20;  // Foe::state of Donald or Goofy: a bos
 constexpr std::uint8_t kFoeDead = 1, kFoeSlow = 0x80;                       // Foe::state: no HP left; their game is in slow motion
 constexpr std::uint32_t kAtPlayer = 0, kExpGift = 1, kHealGift = 2, kMpGift = 3, kRoomWord = 4,
                         kDropped = 5, kTaken = 6, kChestNews = 7, kBought = 8, kBroken = 9, kSceneGave = 10, kCastNews = 11, kGrabbed = 12;  // Hit::target when it isn't an enemy
+
+// Riku's own sword is part of his body and stands for the Kingdom Key (1; 0: theirs is on its way). He has it in his hand when Sora
+// would have the Keyblade there, so not before he gets it. Anything else Sora holds (the dream's, the wooden one) he holds himself.
+constexpr bool RikusSword(bool out, int blade) { return out && blade <= 1; }
 
 // Getting up after floating: only with a motion his set in this room has. Most have none of the two.
 constexpr std::uint32_t kGetsUp = 0x1000044, kFlies = 0x75, kStands = 0;  // motions; bit 24: busy until it ends
@@ -35,6 +40,7 @@ struct Foe {
     std::int16_t yaw;         // 1/10000
     std::uint16_t hitType;    // of the last hit it took
     std::uint8_t mp, maxMp;   // one of the party's
+    std::uint8_t scale[3];    // ScaleTold(): x, y, z
 };
 struct FoePacket {
     std::uint32_t magic;
@@ -74,6 +80,11 @@ inline std::uint32_t WithShown(std::uint32_t flags, std::uint8_t shown, bool bos
     flags = (flags & ~3u) | (shown & 3u);
     return boss ? (flags & ~0x240u) | (shown & 4 ? 0x40u : 0) | (shown & 8 ? 0x200u : 0) : flags;
 }
+
+// How big it is, in 1/64: its own script squeezes a Shadow into the floor and lets it out again, and a copy's doesn't run.
+// 0 = more than fits: the copy keeps its own.
+inline std::uint8_t ScaleTold(float s) { return s > 0 && s < 3.98f ? static_cast<std::uint8_t>((std::max)(1.0f, s * 64 + 0.5f)) : 0; }
+inline float ScaleOf(std::uint8_t told) { return told / 64.0f; }
 
 inline int Mate(const Foe& f) { return (f.state & ~(kFoeSlow | kMateOut)) >> 1; }
 inline bool Valid(const Foe& f) {

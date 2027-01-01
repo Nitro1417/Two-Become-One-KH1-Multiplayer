@@ -189,7 +189,7 @@ void DownFrame(const Pose& mine, std::uint32_t nowMs) {
     last = nowMs;
     if (!g_on) return;
     const Pose* peer = LinkNewest();
-    const bool together = peer && peer->world == mine.world && peer->room == mine.room;
+    const bool together = peer && peer->world == mine.world && peer->room == mine.room && mine.world != kDive;  // (each in their own fight there)
     // While they load or are in a scene their HP say nothing.
     static bool theyLie = false;
     if (!peer || peer->hp) theyLie = false;

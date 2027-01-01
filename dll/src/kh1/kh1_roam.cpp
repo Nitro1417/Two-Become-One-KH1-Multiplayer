@@ -19,6 +19,7 @@ using namespace game;
 
 constexpr std::uint32_t kRefusalMs = 3000;  // an F6 refused in a scene or a load isn't news in the next room
 constexpr std::uint32_t kEventMs = 2000;   // a script holding the controls this long is a scene, not a door or a chest
+constexpr std::uint32_t kWaitedMs = 5000;  // they may have gone on by then; said again while they wait (WaitedFor)
 constexpr std::uint32_t kDownMs = 5000;    // who is down may be up again after that
 constexpr std::uint32_t kOfferMs = 60000;  // as in the KH2 mod
 constexpr int kLine = 32;
@@ -37,7 +38,7 @@ struct Place {
     std::uint8_t world = 0, room = 0, entrance = kNoEntrance;
     bool known = false;
 };
-Place g_before, g_here;  // SOLO_TEST: F6 goes back to the room before this one
+Place g_before, g_here;  // SOLO_TEST: F6 goes back to the room before this one; also where somebody goes who won't wait at a scene
 
 std::uint32_t Now(std::uintptr_t at) { return Read<std::uint32_t>(Exe() + at); }
 
@@ -259,6 +260,14 @@ void CameOrWent(const char* name, bool came) {
     else Notice(name, kSays[came]);
 }
 
+bool RoamCanGoBack() { return g_before.known && g_before.world != kDive; }
+bool RoamGoBack() {
+    const char* why = RoamCanGoBack() ? GoTo(g_before) : "no room before this one";
+    if (why) Log("roam: can't go back: %s", why);
+    else Log("roam: back to world %u room %u", g_before.world, g_before.room);
+    return !why;
+}
+
 std::uint32_t LoadHeldMs() { return g_holds ? g_wait.HeldMs() : 0; }
 
 // As the game starts: its first mode clears everything away, then comes the title. By the countdown F6 uses, too.
@@ -290,7 +299,7 @@ void RoamPlace(Pose* p, std::uint32_t nowMs) {
     if (Now(kWorld) != Now(kLoadedWorld)) return;  // about to load another world
     p->flags = kInRoom;
     p->entrance = EntranceOf(p->room, Now(kEntrance));
-    const bool now = Now(kInCutscene) & kEventBit && p->hp;
+    const bool now = Now(kInCutscene) & kEventBit && p->hp && !StoryTalks();
     if (now && !event) since = nowMs;
     event = now;
     if (event && nowMs - since >= kEventMs) p->flags |= kAtEvent;
@@ -299,6 +308,13 @@ void RoamPlace(Pose* p, std::uint32_t nowMs) {
 void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
     // A boss falls in slow motion, and his own script ends that. Who leaves before keeps it, and in it no room ever fades in.
     if (Now(kLoading) && Read<float>(Exe() + kSpeed) < kSlow) Write<float>(Exe() + kSpeed, 1.0f), Log("roam: the slow motion ends with the room");
+    // In the Dive to the Heart everyone goes at their own pace: following the other one would leave out choices and lessons.
+    const bool dive = mine.world == kDive || (peer && peer->flags & kInRoom && peer->world == kDive);
+    if (Now(kAppMode) == kModeTitle) g_before = g_here = {};
+    else if (mine.flags & kInRoom) {
+        if (g_here.known && (g_here.world != mine.world || g_here.room != mine.room)) g_before = g_here;
+        g_here = {mine.world, mine.room, mine.entrance, true};
+    }
     static bool joined = false, atEvent = false, offer = false;
     static char name[21] = {};
     static std::uint32_t offerAt = 0;
@@ -306,14 +322,21 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
         g_theirCharacter = peer->character < 3 ? peer->character : 0;
         std::memcpy(name, NameOf(*peer), std::strlen(NameOf(*peer)) + 1);
         if (!joined && peer->field) joined = true, CameOrWent(name, true);
-        const bool event = peer->flags & kAtEvent;
+        const bool atScene = peer->holds & 32, here = peer->world == mine.world && peer->room == mine.room;
+        const bool event = !atScene && peer->flags & kAtEvent;
         if (event && !atEvent) offer = true, offerAt = nowMs;
         atEvent = event;
         // Held back until we can see it, and only while it is still of use.
         if (offer && mine.field) {
             offer = false;
-            if (nowMs - offerAt < kOfferMs && event && (peer->world != mine.world || peer->room != mine.room))
-                Notice(name, "is at a story event", "press F6 to join");
+            if (nowMs - offerAt < kOfferMs && event && !dive && !here) Notice(name, "is at a story event", "press F6 to join");
+        }
+        // The Dive's platforms open for both at once: who has chosen first stands before a black screen.
+        const bool atPlatform = peer->flags & kLoadDone && mine.world == kDive && mine.flags & kInRoom && !here;
+        static WaitedFor waited;
+        if (waited.Frame(atScene || atPlatform, mine.field && !Now(kMenuOpen), nowMs)) {
+            if (atPlatform) Notice(name, "is waiting for you", peer->world == kDive ? "choose and go on" : nullptr, nowMs + kWaitedMs);
+            else Notice(name, "waits to start an event", here ? nullptr : "press F6 to join", nowMs + kWaitedMs);
         }
         static WentDown down;
         if (down.Frame(peer, mine)) Notice(name, "is down", FightBoss() ? "heal them to get them up" : nullptr, nowMs + kDownMs);
@@ -326,13 +349,9 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
     Step(peer, mine);
     Place to;
     if (peer) to = {peer->world, peer->room, peer->entrance, (peer->flags & kInRoom) != 0};
-    if (g_solo && mine.flags & kInRoom) {
-        if (g_here.known && (g_here.world != mine.world || g_here.room != mine.room)) g_before = g_here;
-        g_here = {mine.world, mine.room, mine.entrance, true};
-        to = g_before;
-    }
+    if (g_solo && mine.flags & kInRoom) to = g_before;
     if (F6Pressed() && (peer || g_solo)) {
-        const char* why = CantGo(mine);
+        const char* why = dive && !g_solo ? "the Dive to the Heart" : CantGo(mine);
         if (!why && to.known && to.world == mine.world && to.room == mine.room) why = "already there";
         else if (!why && !(why = GoTo(to))) return Log("roam: F6: going to world %u room %u", to.world, to.room);
         Log("roam: F6: not now: %s", why);

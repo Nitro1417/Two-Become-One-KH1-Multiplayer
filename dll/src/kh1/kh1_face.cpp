@@ -151,10 +151,27 @@ void GiveFace(std::uintptr_t actor, Character who) {
     if (g_handles[which] || which < kSoras) Write<std::uint32_t>(actor + kFace, g_handles[which]);
 }
 
+// Theirs while they are in another room, with no character of theirs here: 0 = not to be had yet.
+std::uint32_t FaceAway(Character who) {
+    const int which = who == Character::kKairi ? 1 : who == Character::kRiku ? 0 : Read<std::int32_t>(Exe() + kWorld) == kHalloweenTown ? kHalloweens : kSoras;
+    const auto sora = Read<std::uintptr_t>(Exe() + kSoraActor);
+    const std::uint32_t has = sora ? Read<std::uint32_t>(sora + kFace) : 0;
+    static std::uintptr_t of = 0;
+    static std::uint32_t games = 0;  // his own, of the model this room has loaded
+    static bool tried[2] = {};
+    const bool ours = has && std::find(std::begin(g_handles), std::end(g_handles), has) != std::end(g_handles);
+    if (sora != of || (has && !ours && has != games)) of = sora, games = ours ? 0 : has, tried[0] = tried[1] = false;
+    const bool his = which >= kSoras;
+    if (!g_handles[which] && g_on && g_read && has && !ours && !tried[his] && (his || !g_strips[which].empty()))
+        tried[his] = true, g_handles[which] = Make(which, sora, false);
+    return g_handles[which] || !his ? g_handles[which] : games;  // his may be in a format we can't make smaller: then as it is
+}
+
 // The game picks among the three pictures itself there.
 void OwnFace(Character who) {
     const auto sora = Read<std::uintptr_t>(Exe() + kSoraActor);
     if (!g_on || !g_read || !sora || who == Character::kSora || !Read<std::uint32_t>(sora + kFace)) return;
+    FaceAway(Character::kSora);  // while his own is still to be seen here
     const int which = who == Character::kKairi ? 1 : 0;
     if (!g_handles[kOwn] && !g_strips[which].empty()) g_handles[kOwn] = Make(which, sora, true);
     if (g_handles[kOwn]) Write<std::uint32_t>(sora + kFace, g_handles[kOwn]);

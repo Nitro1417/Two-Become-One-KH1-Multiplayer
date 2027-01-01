@@ -58,7 +58,7 @@ bool KnownGame() {
         Log("this isn't the KH1 version the mod knows (Steam 1.0.0.2): image size 0x%lX", nt->OptionalHeader.SizeOfImage);
         return false;
     }
-    for (const game::Function* f : {&game::kSpawn, &game::kRemove, &game::kPlayMotion, &game::kSetMotion, &game::kNextMotion, &game::kFillRect, &game::kDrawShip, &game::kObjectHit, &game::kObjectThere, &game::kFlightAim, &game::kShowEffect, &game::kKeepEffect, &game::kMoveEffect, &game::kEndEffect, &game::kTaskBusy, &game::kPathPoint, &game::kSay, &game::kReadyLine, &game::kPlayLine, &game::kStopLine, &game::kReadyFileLine, &game::kPlayFileLine, &game::kStopFileLine, &game::kLinePlays, &game::kOpenMenu, &game::kMakeFigure, &game::kFigureFiles, &game::kDrawBoxes, &game::kStatusOpen, &game::kStatusList, &game::kStatusHelp, &game::kStatusPage, &game::kWorkOut, &game::kFilesBusy, &game::kFreeFiles, &game::kLoadGroup, &game::kGroupLoaded, &game::kMember, &game::kSoraDies, &game::kLends, &game::kCharacterOf, &game::kLendSet, &game::kGiveBack, &game::kVariant, &game::kFindRecord,
+    for (const game::Function* f : {&game::kSpawn, &game::kRemove, &game::kPlayMotion, &game::kSetMotion, &game::kNextMotion, &game::kFillRect, &game::kDrawShip, &game::kObjectHit, &game::kObjectThere, &game::kFlightAim, &game::kShowEffect, &game::kKeepEffect, &game::kMoveEffect, &game::kEndEffect, &game::kTaskBusy, &game::kPathPoint, &game::kSay, &game::kReadyLine, &game::kPlayLine, &game::kStopLine, &game::kReadyFileLine, &game::kPlayFileLine, &game::kStopFileLine, &game::kLinePlays, &game::kOpenMenu, &game::kMakeFigure, &game::kFigureFiles, &game::kDrawBoxes, &game::kStatusOpen, &game::kStatusList, &game::kStatusHelp, &game::kStatusPage, &game::kWorkOut, &game::kFilesBusy, &game::kTakeCamera, &game::kFreeFiles, &game::kLoadGroup, &game::kGroupLoaded, &game::kMember, &game::kSoraDies, &game::kLends, &game::kCharacterOf, &game::kLendSet, &game::kGiveBack, &game::kVariant, &game::kFindRecord,
                                     &game::kMotionsOf, &game::kHandleOf, &game::kQueueLoad, &game::kRelocate,
                                     &game::kFixModelA, &game::kFixModelB, &game::kFixMotion, &game::kPackageOf, &game::kFromHandle, &game::kDraw, &game::kEnter, &game::kLeaveParty, &game::kFoeOver, &game::kTakeOut,
                                     &game::kLoadEnd, &game::kIsSolid, &game::kShowBox, &game::kSaveOpen, &game::kFindEntry, &game::kNew, &game::kPauseLoop, &game::kRunScripts, &game::kStartEvent, &game::kTrigger, &game::kGiveControls, &game::kSetOf, &game::kItemHeals, &game::kChangeMp, &game::kUseItem, &game::kItem, &game::kFillMenu, &game::kDrawCommand, &game::kWho, &game::kGaugePlace, &game::kGaugeFor, &game::kDrawFace, &game::kUpload, &game::kPartyHits, &game::kGetUp, &game::kPartyStep, &game::kChangeHp, &game::kTellRoom, &game::kFoeStep, &game::kActionStep, &game::kCast, &game::kEffectMake, &game::kWearWeapon, &game::kRefreshNumbers, &game::kBladeTextures, &game::kMeshTextures, &game::kEffectHeld, &game::kEffectBy, &game::kActorsStep, &game::kSummonPictures, &game::kEffectGone, &game::kMove, &game::kEffectOn, &game::kFreeScript, &game::kMakeHit, &game::kNewHit, &game::kNextHit, &game::kAreasOf, &game::kCanBeHit, &game::kExpOf, &game::kExpAt,
@@ -249,16 +249,17 @@ Pose LocalPose(std::uint32_t nowMs) {
     p.y = Read<float>(sora + game::kPos + 4);
     p.z = Read<float>(sora + game::kPos + 8);
     p.yaw = Read<float>(sora + game::kYaw);
-    const std::uint32_t motion = Read<std::uint32_t>(sora + game::kMotion) & 0xFFFF;
+    const bool menu = Read<std::uint32_t>(g_exe + game::kMenuOpen) != 0;
+    const std::uint32_t motion = MotionShown(Read<std::uint32_t>(sora + game::kMotion) & 0xFFFF, menu);
     const float time = Read<float>(sora + game::kMotionTime);
     if (motion != lastMotion || time < lastTime) ++count;
     lastMotion = motion;
     lastTime = time;
     p.motion = static_cast<std::uint16_t>(motion < kMotionSlots ? motion : 0);
     p.motionCount = count;
-    p.holds = static_cast<std::uint8_t>((Holds() ? 1 : 0) | (Read<std::uint32_t>(sora + game::kAilments) & game::kWind ? 2 : 0) |
+    p.holds = static_cast<std::uint8_t>(p.holds /* StoryPlace's */ | (Holds() ? 1 : 0) | (Read<std::uint32_t>(sora + game::kAilments) & game::kWind ? 2 : 0) |
                                         (Read<std::uint32_t>(sora + game::kMoveState) == game::kInFlight ? 4 : 0) |
-                                        (Read<std::uint32_t>(g_exe + game::kMenuOpen) ? 8 : 0));
+                                        (menu ? 8 : 0));
     p.blade = BladeOurs();
     p.lender = GrabbedBy();
     VoiceTell(&p);

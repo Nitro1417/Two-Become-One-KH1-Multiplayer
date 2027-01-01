@@ -89,6 +89,7 @@ int PlaceNow() { return static_cast<int>(Read<std::uint32_t>(Exe() + kWorld) << 
 template <typename T>
 void Tell(std::uint32_t kind, const T& what) {
     static_assert(sizeof(T) <= sizeof(Hit::attack));
+    if (Read<std::uint32_t>(Exe() + kWorld) == kDive) return;  // the other player finds the same there themselves
     FightTell(kind, &what, sizeof(what));
 }
 
@@ -305,7 +306,7 @@ void WeTook(const Taken& t) {
     if (!g_on || !Valid(t) || !LinkNewest() || !g_books.Take(t)) return;
     if (g_took.count == 31) TellTaken();
     g_took.taken[g_took.count++] = t;
-    if (t.item) Log("drops: we took item 0x%X (drop %X): one for the other player too", t.item, t.id);
+    if (t.item && Read<std::uint32_t>(Exe() + kWorld) != kDive) Log("drops: we took item 0x%X (drop %X): one for the other player too", t.item, t.id);
 }
 
 std::uintptr_t __fastcall HookTakeOrb(std::uintptr_t orb, std::uintptr_t shown) {

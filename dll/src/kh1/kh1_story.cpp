@@ -25,7 +25,6 @@ using namespace game;
 
 constexpr int kPart = 1000, kParts = (kStoryBytes + kPart - 1) / kPart;
 constexpr std::uint32_t kRepeatMs = 2000, kEditsMs = 300, kStartsMs = 100;
-constexpr std::uint32_t kKindMask = 0x80000000;  // in g_talk: examined (kind 4), else talked to (kind 0)
 constexpr std::uintptr_t kSetPicked[] = {0x17D55C, 0x17D65C};  // the two calls of kSetOf that a room load makes
 
 #pragma pack(push, 1)
@@ -56,12 +55,14 @@ RunFn g_giveControls = nullptr;
 
 bool g_on = false, g_log = false;
 SceneShare g_scene;
+SceneGate g_gate;
 bool g_together = false, g_forThem = false, g_waits = false;
 int g_own = 0;                               // SceneShare::kTalk or kOwn while such a scene runs
 std::uint32_t g_talk = 0, g_talkAt = 0;      // what our player talked to last
 bool g_controls = false;                     // that talk has taken the controls
 bool g_hidden = false;                       // we took "can be skipped" from the friend's PAUSE
 std::uint8_t g_skips = 0, g_skipsSeen = 0;
+bool g_tookCamera = false, g_hidHud = false; // by the scripts, as our scene started
 int g_withThem = 0, g_skipNow = 0;           // the scene we have been in together; the one the host skipped
 int g_lastWorld = -1;                        // where we last stood; -1 = the title screen
 std::uint32_t g_scenePlace = 0;              // where our last scene was: world << 8 | room
@@ -102,6 +103,13 @@ void Put(const std::uint8_t* story) {  // from the other player: Continue doesn'
 
 // In the Dive to the Heart each player answers for themselves (weapon, questions: how their Sora will grow), so its scenes and
 // how far it is are never shared. Whoever is through first waits for the other.
+std::uint32_t g_theirDive = 0;  // the rooms of it the other player has been in, a bit each; 0 = they aren't in it
+void DiveFrame(const Pose* peer) {
+    if (!peer || !(peer->flags & (kInRoom | kLoadingNow))) return;  // (between two rooms)
+    if (peer->world != kDive || peer->room > 31) g_theirDive = 0;
+    else if (!peer->room) g_theirDive = 1;
+    else g_theirDive |= 1u << peer->room;
+}
 bool InDive(const Pose* p) { return p && p->flags & kInRoom && p->world == kDive; }
 
 // A new game's movie, before anything is asked: the one scene there that the host skips for both.
@@ -139,6 +147,9 @@ void Settle(const char* when, bool calm = false) {
     }
 }
 
+// Our player talks to somebody, and it is no scene with a number.
+bool JustTalks() { return !Event() && g_controls && OnesOwnTalk(g_talk); }
+
 int SceneId() { return Event() ? Event() : g_own; }
 
 // Scenes without a number: known by PAUSE offering to skip them.
@@ -147,7 +158,7 @@ void FollowOwn() {
     if (Event() || Now(kLoading)) return void(g_own = 0);
     if (Now(kInCutscene) & kEventBit) {
         g_controls = true;
-        if (g_own || !(Now(kScriptMore) & 1)) return;
+        if (g_own || !(Now(kScriptMore) & 1) || OnesOwnTalk(g_talk)) return;
         g_own = g_talk ? SceneShare::kTalk : SceneShare::kOwn;
         if (g_talk) g_scene.Started(g_own, false, 0);
         Log("story: %s of world %u room %u can be skipped: a scene", g_talk ? "a talk" : "the opening", Now(kWorld), Now(kRoom));
@@ -205,6 +216,12 @@ std::uint64_t __fastcall HookRun() {
         Call<StartFn>(kStartEvent)(Read<void*>(Exe() + kRoomScript), start);
         if (peer->talk) Write<std::uint32_t>(Exe() + kScriptMore, Now(kScriptMore) | kStartedAt);
         g_forThem = false;
+        if (peer->holds & 64 && Event() && !(Now(kScriptMore) & kCameraTaken)) {
+            Call<std::uint64_t(__fastcall*)(std::uintptr_t)>(kTakeCamera)(Exe() + kEventThread);
+            g_tookCamera = true;
+            Log("story: with the scripts' camera, as in the other game");
+        }
+        if (peer->holds & 128 && Event()) Write<std::uint32_t>(Exe() + kStateFlags, Now(kStateFlags) | kHudHidden), g_hidHud = true;
         return 0;
     }
     // A match in the arena is one program per round. Whoever comes to one that goes on begins with the first round, whose enemies
@@ -221,6 +238,12 @@ std::uint64_t __fastcall HookRun() {
         g_scene.Started(theirs, true, peer->eventCount);
         return 0;
     }
+    static bool held = false;
+    const bool waits = g_gate.Holds(id, id && Now(kScriptMore) & 1 && !Now(kLoading) && !InMatch() && Now(kWorld) != kDive,
+                                    peer && peer->flags & (kInRoom | kLoadingNow) && peer->world != kDive, g_together, peer && peer->holds & 16, GetTickCount());
+    if (waits != held) Log("story: scene %d: %s%s", id, waits ? "waiting at its start for the other player" : "on from its start: ", waits ? "" : g_gate.Why());
+    held = waits;
+    if (waits) return 0;
     const bool ends = Event() && Now(kEventThread + kThreadFlags) & kThreadOver;
     if (ends && Holds()) return 0;
 
@@ -243,6 +266,7 @@ std::uint64_t __fastcall HookRun() {
 
 void __fastcall HookStart(void* script, std::int32_t number) {
     const int before = Event();
+    if (number && !before) g_tookCamera = Now(kScriptMore) & kCameraTaken, g_hidHud = (Now(kStateFlags) & kHudHidden) == kHudHidden;
     g_start(script, number);
     g_hidden = false;
     if (!g_on || !number || before == number) return;
@@ -284,7 +308,7 @@ void Send(std::uint8_t kind, int part, std::uint32_t life, std::uint32_t number,
 const std::uint8_t* CalmFrame(std::uint32_t nowMs) {
     static std::uint8_t story[kStoryBytes];
     Get(story);
-    return g_calm.Frame(story, Event() || Now(kInCutscene) & kEventBit, Now(kLoading) != 0, nowMs);
+    return g_calm.Frame(story, Event() || Now(kInCutscene) & kEventBit, Now(kLoading) != 0, nowMs, g_gate.Waits());
 }
 
 void HostFrame(std::uint32_t nowMs) {
@@ -349,6 +373,7 @@ void LogChanges(const Pose& mine) {
 }  // namespace
 
 bool SceneTogether() { return g_on && g_together && InScene() && SceneId() != SceneShare::kTalk; }
+bool StoryTalks() { return g_on && JustTalks(); }
 bool InMatch() { return g_on && Event() && (Now(kInCutscene) & (kMatchBits | kEventBit)) == kMatchBits; }
 bool InScene() { return SceneId() != 0 && !InMatch(); }
 
@@ -369,6 +394,9 @@ void StoryPlace(Pose* mine) {
     mine->eventCount = g_scene.count;
     mine->skips = g_skips;
     mine->eventPlaces = g_scene.places;
+    if (Event()) mine->holds |= (g_tookCamera ? 64 : 0) | (g_hidHud ? 128 : 0);
+    if (g_gate.Came()) mine->holds |= 16;
+    if (g_gate.Waits() && !g_gate.Leaves()) mine->holds |= 32;
     mine->talk = g_own == SceneShare::kTalk ? g_talk : Event() && Now(kScriptMore) & kStartedAt ? Now(kEventStarter) : 0;
 }
 
@@ -397,6 +425,7 @@ void StoryFrame(const Pose& mine, std::uint32_t nowMs) {
     else if (mine.flags & kInRoom) g_lastWorld = mine.world;
     if (Now(kAppMode) == kModeTitle) DropsLoaded();
     const Pose* peer = Peer();
+    DiveFrame(peer);
     g_together = peer && peer->flags & kInRoom && mine.flags & kInRoom && peer->world == mine.world && peer->room == mine.room &&
                  peer->set == mine.set && mine.world != kDive;
     if (peer && peer->skips != g_skipsSeen) {
@@ -438,6 +467,19 @@ void StoryHeard(const void* data, int len) {
 }
 
 std::uint32_t SceneHeldMs() { return g_waits ? g_scene.HeldMs() : 0; }
+std::uint32_t SpotHeldMs() { return g_gate.Waits() ? (std::max)(1ul, GetTickCount() - g_gate.Since()) : 0; }
+
+// The scene has taken its first steps already: the story becomes what it was before, so it is there again the next time.
+void SpotLeave() {
+    if (!g_gate.Waits() || g_gate.Leaves()) return;
+    std::uint8_t before[kStoryBytes];
+    const bool known = g_calm.Before() != nullptr;
+    if (known) std::memcpy(before, g_calm.Before(), kStoryBytes);
+    if (!known || !RoamGoBack()) return g_gate.GoOn();
+    Put(before);
+    g_gate.Leave();
+    Log("story: back to the last room, the scene waits for both");
+}
 
 // They are still in the scene that brought us here.
 bool StillInScene(const Pose* peer) {
@@ -446,6 +488,7 @@ bool StillInScene(const Pose* peer) {
 
 std::uint32_t ComingMs(const Pose* peer) {
     if (StillInScene(peer)) return LoadWait::kSceneMs;
+    if (g_on && Now(kWorld) == kDive) return g_theirDive && !(g_theirDive >> Now(kRoom) & 1) ? LoadWait::kDiveMs : 0;  // its platforms one by one, together
     return g_on && g_lastWorld == static_cast<int>(kDive) && Now(kWorld) != kDive && InDive(peer) ? LoadWait::kDiveMs : 0;
 }
 

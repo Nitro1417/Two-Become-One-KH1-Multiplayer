@@ -39,7 +39,7 @@ void DrawInPicture(const Screen& s) {
     const auto at = Exe();
     if (!s.low) {  // the rest steps back
         const auto by = Read<std::uint64_t>(at + kDarkenBy);
-        Write<std::uint64_t>(at + kDarkenBy, 0x1801C1C1C);
+        Write<std::uint64_t>(at + kDarkenBy, s.black ? 0x180000000 : 0x1801C1C1C);
         reinterpret_cast<void (*)()>(at + kDarken.at)();
         Write(at + kDarkenBy, by);
     }

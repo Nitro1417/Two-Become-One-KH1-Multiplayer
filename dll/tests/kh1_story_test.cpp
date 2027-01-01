@@ -148,7 +148,8 @@ void Scenes() {
     b.Start(SceneShare::kOwn, 100, nullptr), run(200, true, 1, 1);
     Check(a.starts == 6 || !a.event, "a room's own scene is never started for the other");
     b.Start(SceneShare::kTalk, 100, nullptr), run(50, true, 100, 100);
-    Check(a.event == SceneShare::kTalk, "a skippable talk is");
+    Check(a.event == SceneShare::kTalk, "one from examining something is");
+    Check(OnesOwnTalk(0x20001) && !OnesOwnTalk(0x20001 | kKindMask) && !OnesOwnTalk(0), "a talk with somebody is the player's own");
     Game c, d;
     c.Start(7, 1, nullptr), d.Start(7, 1000000, nullptr);
     std::uint32_t t = 0;
@@ -200,6 +201,34 @@ void Story() {
     Check(!Ahead(mine.get(), h), "the same story isn't ahead");
     ++mine[kStoryFar + 5];
     Check(mine[kStoryFar + 5] == 0 || Ahead(mine.get(), h), "a story further anywhere is");
+}
+
+// Whoever is at a scene first waits for the other; the two then go on within a frame of each other.
+void AtTheStart() {
+    SceneGate a, b;
+    Check(!a.Holds(0, false, true, false, false, 0) && !a.Holds(3, false, true, false, false, 16) && !a.Came(), "not yet a scene to skip: nothing waits");
+    Check(a.Holds(3, true, true, false, false, 32) && a.Waits() && a.Came(), "the first one waits");
+    Check(a.Holds(3, true, true, false, false, 600000), "however long it takes");
+    Check(a.Holds(3, true, true, true, false, 600016) && !b.Holds(3, true, true, true, a.Came(), 600500), "the second one doesn't");
+    Check(!a.Holds(3, true, true, true, b.Came(), 600516) && !a.Waits(), "and lets the first go on");
+    Check(!a.Holds(3, true, true, false, false, 700000), "once it goes on it is never held again");
+    Check(!a.Holds(0, false, true, false, false, 700016) && a.Holds(4, true, true, false, false, 700032), "the next scene is another one");
+    Check(!a.Holds(4, true, false, false, false, 700048), "the other player is gone: on alone");
+    SceneGate c;
+    c.Holds(5, true, true, false, false, 100), c.Holds(5, true, true, true, false, 50000);
+    Check(c.Holds(5, true, true, true, false, 59999) && !c.Holds(5, true, true, true, false, 60000), "they are here and don't get it: on after a while");
+    SceneGate d;
+    d.Holds(6, true, true, false, false, 100), d.Leave();
+    Check(d.Holds(6, true, true, true, true, 200) && !d.Came() && !d.Holds(0, false, true, false, false, 300) && d.Holds(6, true, true, false, false, 400), "called off: held until the room is gone, and there again the next time");
+
+    static std::uint8_t story[kStoryBytes];
+    StoryCalm calm;
+    Check(!calm.Before(), "no story from before a scene yet");
+    story[5] = 1, calm.Frame(story, false, false, 0), story[5] = 2;
+    Check(calm.Frame(story, true, false, 5000, true)[5] == 1 && calm.Frame(story, true, false, 90000, true)[5] == 1 && calm.Calm() && calm.Before()[5] == 1,
+          "while it waits the story from before it goes out");
+    calm.Frame(story, true, false, 90016);
+    Check(calm.Frame(story, true, false, 91000)[5] == 2, "then the scene's");
 }
 
 // What one of them did alone in the room must be in the other's story before a scene is joined there.
@@ -353,6 +382,7 @@ void Gummi() {
 }
 
 int main() {
+    AtTheStart();
     Gummi();
     Voice();
     BeforeAScene();
