@@ -225,6 +225,7 @@ bool CoopOn();             // false: LOAD or a single player game was picked, ev
 bool OverTheirs();         // the other player is at a Game Over
 bool OverLoading();        // the save list is open at a Game Over: the story in memory may be half another save's
 void StoryLoaded();        // our player loaded a save out of a Game Over: the game never leaves the room for that
+void StoryContinued();     // Continue has put the copy of the save back
 void StoryForget();        // co-op is off from now on: nothing of the other player's may still come
 void FightCopied();        // the game has copied the save: a room is entered
 void FightContinued();     // and Continue has put that copy back

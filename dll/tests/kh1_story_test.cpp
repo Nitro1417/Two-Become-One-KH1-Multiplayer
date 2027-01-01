@@ -6,6 +6,7 @@
 #include <memory>
 
 #include "../src/kh1/kh1_copy.hpp"
+#include "../src/kh1/kh1_deed.hpp"
 #include "../src/kh1/kh1_gummi.hpp"
 #include "../src/kh1/kh1_scenes.hpp"
 #include "../src/kh1/kh1_story.hpp"
@@ -417,7 +418,130 @@ void OwnCounts() {
     Check(f->Edits(mine).size() == 1 && f->Edits(mine)[0].at == 0x109, "a room seen on the way is given");
 }
 
+// The bed in Wonderland: pushed by one player, it is pushed in the other game as well.
+void Deeds() {
+    std::uint8_t a[0x400] = {}, b[0x400] = {};
+    DeedWatch watch;
+    DeedQueue queue;
+    Deed d = {}, got = {};
+    queue.Heard(d);
+    watch.Begin(0x40006, 105, a, 1000);
+    Check(!watch.Frame(a, true, 1100, &d), "nothing has changed yet");
+    a[0x10F] |= 1;
+    Check(!watch.Frame(a, true, 1200, &d), "standing on a spot is no deed");
+    a[0x10C] |= 0x80;
+    Check(watch.Frame(a, true, 1600, &d) && d.id == 0x40006 && d.how == 105 && d.at == 0x10C && d.bits == 0x80 && d.count == 1, "the bed is in the wall");
+    a[0x10C] |= 1;
+    Check(!watch.Frame(a, true, 1700, &d), "one deed each time");
+    d.world = 4, d.room = 2, d.set = 0;
+    queue.Heard(d), queue.Heard(d);
+    Check(queue.Next(4, 2, 0, b, &got) && got.id == d.id, "the other game pushes it too");
+    Check(!queue.Next(4, 2, 0, b, &got), "once");
+    ++d.count, queue.Heard(d);
+    Check(!queue.Next(4, 1, 0, b, &got) && !queue.Next(4, 2, 0, b, &got), "not in another room, nor later");
+    ++d.count, queue.Heard(d), b[0x10C] = 0x80;
+    Check(!queue.Next(4, 2, 0, b, &got), "not if it is done there already");
+    queue.Silent(), b[0x10C] = 0, ++d.count, queue.Heard(d);
+    Check(!queue.Next(4, 2, 0, b, &got), "nor what was done before they came");
+    watch.Begin(0x40006, 105, a, 5000);
+    Check(!watch.Frame(a, false, 6500, &d), "nothing came of it");
+    a[0x10C] |= 2;
+    Check(!watch.Frame(a, false, 6600, &d), "what changes later is something else");
+    watch.Begin(0x40006, 65537, a, 8000), a[0xE8] |= 0x80;
+    Check(watch.Frame(a, true, 8100, &d) && d.how == 65537, "a potion for a flower of the Lotus Forest: 0x10000 and the item");
+    Check(OwnDeed(0x1800003C) && OwnDeed(0x18000102) && !OwnDeed(0x1800013F) && !OwnDeed(0x0900003C), "leaving the room and gifts stay out");
+}
+
+// The crank tower: both games' hits count in both, and a part comes to its end once.
+void SpellsOnThings() {
+    // "what struck it == 4 ?" and "== 2 ?", as the scripts ask it
+    const std::uint32_t plant[] = {0x0A000000, 0x09000000, 0x01000006, 0x03000052, kAskKind, 0x0B000006, 0x0A000006, 0x09000004, 0x01000006, 0x0A000006, 0x09000001, 0x01000006, 0x05000000, 0x0A000006, 0x09000002, 0x01000006};
+    const auto wants = [&](std::uint32_t kind) { return WantsKind([&](std::uint32_t k) { return k < 16 ? plant[k] : 0x05000000u; }, kind); };
+    Check(wants(4) && !wants(3) && !wants(2), "the plant wants Thunder only; what comes after its end isn't its own");
+    StruckShare a, b;
+    std::uint32_t id = 0, kind = 0;
+    a.Did(4, 4, 14, 0x40000, 4);
+    Check(!b.Next(a.ours, 4, 4, 14, true, &id, &kind), "what was struck before we met isn't done again");
+    a.Did(4, 4, 14, 0x40001, 4), a.Did(4, 4, 14, 0x40000, 4);
+    Check(!b.Next(a.ours, 4, 4, 14, false, &id, &kind), "it waits for a scene");
+    Check(b.Next(a.ours, 4, 4, 14, true, &id, &kind) && id == 0x40001 && kind == 4 && b.Next(a.ours, 4, 4, 14, true, &id, &kind) && id == 0x40000 &&
+          !b.Next(a.ours, 4, 4, 14, true, &id, &kind), "two at once: both, each once");
+    a.Did(4, 1, 0, 0x40004, 2);
+    Check(!b.Next(a.ours, 4, 4, 14, true, &id, &kind) && !b.Next(a.ours, 4, 1, 0, true, &id, &kind), "another room: not here, and not later");
+    for (int i = 0; i < 300; ++i) a.Did(4, 1, 0, 0x40004, 2), Check(b.Next(a.ours, 4, 1, 0, true, &id, &kind) && !b.Next(a.ours, 4, 1, 0, true, &id, &kind), "past 256");
+    a.ours.kind[a.ours.count % 4] = 99, ++a.ours.count;
+    Check(!b.Next(a.ours, 4, 1, 0, true, &id, &kind), "no kind of spell: nothing");
+}
+
+void Cranks() {
+    CrankShare a, b;
+    std::int32_t x[4] = {9, 9, 9, 24}, y[4] = {9, 9, 9, 24};
+    const auto both = [&] { a.Frame(x, true, b.told), b.Frame(y, true, a.told); };
+    both(), both();
+    x[0] -= 3, both();
+    Check(x[0] == 6 && y[0] == 6, "a hit of ours counts there");
+    y[0] -= 2, x[1] -= 4, both(), both();
+    Check(x[0] == 4 && y[0] == 4 && x[1] == 5 && y[1] == 5, "theirs here, both at once, and none comes back");
+    x[0] -= 5, both(), both();
+    Check(x[0] == -1 && y[0] == -1, "broken in both");
+    x[0] = -111, both(), y[0] = -111, both();
+    Check(x[0] == -111 && y[0] == -111 && a.told[0] == 8, "the script's own mark is no hit");
+    x[0] = y[0] = 12, both(), both();
+    Check(x[0] == 12 && y[0] == 12, "mended in both");
+    for (int i = 0; i < 100; ++i) x[3] = y[3] = 24, both(), x[3] -= 7, both(), both();
+    Check(x[3] == 17 && y[3] == 17, "after more than 256");
+    b.Forget(), y[3] = 24, x[3] -= 5, a.Frame(x, false, b.told), b.Frame(y, true, a.told);
+    Check(y[3] == 24, "what was done before they came doesn't count");
+}
+
+void TrialOfAlice() {
+    TrialDice a, b;
+    a.Seed(7), b.Seed(7);
+    bool same = true, all[5] = {};
+    for (int i = 0; i < 200; ++i) {
+        const int x = a.Throw(4);
+        same &= x == b.Throw(4) && x >= 0 && x <= 4;
+        if (x >= 0 && x <= 4) all[x] = true;
+    }
+    Check(same, "the boxes lie in the same order in both games");
+    Check(all[0] && all[1] && all[2] && all[3] && all[4], "and every order can come");
+    Check(Trial(4, 3, 1, 2) && !Trial(4, 3, 0, 2), "the same number before the trial is a talk");
+}
+
+// The friend lights a lamp, the host hasn't taken it yet, both go down and continue: it is out in both, and can be lit again.
+void Undone() {
+    auto f = std::make_unique<StoryFriend>();
+    std::vector<std::uint8_t> host(kStoryBytes), mine(kStoryBytes);
+    constexpr int kLamp = 0xB8C;
+    f->Begin(mine.data()), f->Take(mine.data(), host.data(), 0);
+    mine[kLamp] = 0x20;
+    Check(f->Edits(mine.data()).size() == 1 && !f->Undone(), "the lamp is on its way");
+    const std::uint32_t first = f->Number();
+    mine[kLamp] = 0;
+    Check(f->Edits(mine.data()).empty() && f->Undone() && f->Number() != first, "and taken back after a Continue");
+    f->Take(mine.data(), host.data(), f->Number());
+    Check(!f->Undone() && f->Edits(mine.data()).empty(), "the host knows");
+    host[kLamp] = 0x20;  // now the host lights the very same one
+    f->Take(mine.data(), host.data(), f->Number());
+    Check(mine[kLamp] == 0x20 && f->Edits(mine.data()).empty(), "what the host does afterwards counts, and isn't taken back");
+
+    auto g = std::make_unique<StoryFriend>();
+    std::fill(host.begin(), host.end(), std::uint8_t{0}), std::fill(mine.begin(), mine.end(), std::uint8_t{0});
+    g->Begin(mine.data()), g->Take(mine.data(), host.data(), 0);
+    mine[kLamp] = 0x20, g->Edits(mine.data());
+    host[kLamp] = 0x20;  // it had taken it just before
+    mine[kLamp] = 0, g->Edits(mine.data());
+    g->Take(mine.data(), host.data(), g->Number());
+    const auto& back = g->Edits(mine.data());
+    Check(mine[kLamp] == 0 && back.size() == 1 && back[0].was == 0x20 && back[0].is == 0 && TakeEdit(host.data(), back[0]) && !host[kLamp], "too late: then the host's goes out as well");
+}
+
 int main() {
+    Undone();
+    TrialOfAlice();
+    SpellsOnThings();
+    Cranks();
+    Deeds();
     OwnCounts();
     AtTheStart();
     Gummi();

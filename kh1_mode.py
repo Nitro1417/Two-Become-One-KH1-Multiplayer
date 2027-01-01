@@ -118,24 +118,53 @@ CAMERA_URL = ("https://raw.githubusercontent.com/Camochase/KH2-Style-Camera/6b63
 CAMERA_SHA = "c791cf67eb75e173a84448b736bf6d26e30cfa68fe991c39fc62f9beb3a694c2"
 LUA_URL = "https://github.com/Sirius902/LuaBackend/releases/download/v1.9.1-hook/DBGHELP.zip"   # runs the camera's script
 LUA_SHA = "61889ff6f7af080d9f65db8c5ded8e3521311999aaa23e2b62d9cf172d818fd0"
-# What only Nexus may hand out, after the player's own click there: the launcher opens the page and takes it out of Downloads.
+# The others are on Nexus only, which wants the player's own click. With their makers' permission we host the same files (HOSTED), so they
+# come by themselves too; the player's own download is taken first, and the page is still there if GitHub can't be reached.
 # Each: key, name, why, page. `has` and `take` below go by the key.
 NEXUS = [
     ("critical", "Critical mode", "By Re:Form. Needed if the host plays on Critical; both of you should have it.",
      "https://www.nexusmods.com/kingdomheartsfinalmix/mods/346?tab=files"),
-    ("hd", "HD textures", "By TieuLink. Only for looks; 320 MB to download, 2 GB on the disk.",
+    ("hd", "HD textures", "By TieuLink. Only for looks; 330 MB to download, 2 GB on the disk.",
      "https://www.nexusmods.com/kingdomheartsfinalmix/mods/4?tab=files"),
+    ("warp", "Save Warp", "By Re:Form. Save points get a Warp button to the world's other landing points.",
+     "https://www.nexusmods.com/kingdomheartsfinalmix/mods/310?tab=files"),
+    ("antisora", "Anti-Sora black screen fix", "By Re:Form. Without it the game can go black in that fight.",
+     "https://www.nexusmods.com/kingdomheartsfinalmix/mods/324?tab=files"),
 ]
+_MODS = "https://github.com/Nitro1417/Two-Become-One-KH1-Multiplayer/releases/download/other-mods-1/"
+HOSTED = {   # key: address, SHA-256, bytes
+    "critical": (_MODS + "ReForm-Critical-mode-7.rar", "16b2b48d76191becdacfc55840e1858ae83acfcd9405b7d8a6a0efc08d5ccfbe", 1146638),
+    "hd": (_MODS + "HD-Textures-KH1-3.0-Steam.zip", "b81907b41022b6f861ed75648f54bd4c883a0345ac2e1e5ecd50dc46f7427a53", 322500610),
+    "warp": (_MODS + "ReForm-Save-Warp-6.rar", "91981dc4d94cce2d8ad51bea9e76f43a63e5d680dadcec6a3f7b337576eb16a2", 745092),
+    "antisora": (_MODS + "ReForm-Antisora-Black-Screen-Fix-1.rar", "0e257767216e639ebcf6db08d0f6c1ed6baa93dcc14f3a42ca2b595b26b8a180", 462501),
+}
+MODERN = "KH1_Modern_Camera.lua"   # by Mariano, under the MIT licence (its text lies beside it in the release); goes with the KH2-style one
+MODERN_URL, MODERN_SHA = _MODS + MODERN, "d37135567abae7aada808e6adfde67a8013c7b57860d1e33a3a29ff9698d49de"
+
+RETRY_AFTER = 3      # seconds, after a broken line
+HOSTED_AGAIN = 600   # seconds until a download that failed is tried again by itself
 REFORM = ("ReFormDifficulty.dll", "Difficulty.ini", "winmm.dll", "ReFormWeaponStats.dll", "WeaponStats.ini", "LICENSE-MinHook.txt")
 REFORM_NEEDS = REFORM[:3]
+REFORM_MORE = {   # Re:Form's other mods: their files. All of them come with the loader, winmm.dll, which only has to be there once.
+    "warp": ("ReFormSaveWarp.dll", "SaveWarp.ini"),
+    "antisora": ("ReFormAntisoraBlackScreenFix.dll",),
+}
 HD_MARK = "kh1coop_hd_textures.txt"   # in mod/kh1/remastered: all of them are there
 FIRST_PKG = 919711488                 # the size of the game's own kh1_first.pkg: another one has been patched with textures
 
 
+def _open(url, start=0):
+    """`start`: the byte to go on from, where the server can."""
+    import urllib.request
+    headers = {"User-Agent": "TwoBecomeOne-launcher"}
+    if start:
+        headers["Range"] = f"bytes={start}-"
+    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30)
+
+
 def _fetch(url, sha):
     import hashlib
-    import urllib.request
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "TwoBecomeOne-launcher"}), timeout=30) as r:
+    with _open(url) as r:
         data = r.read(64 << 20)
     if hashlib.sha256(data).hexdigest() != sha:
         raise RuntimeError("the download isn't the file it should be")
@@ -188,21 +217,27 @@ def get_camera(openkh, game_dir):
                         % (folder.replace("\\", "/"), GAME_EXE)).encode("utf-8"))
         _put(lua, data)
         did = True
+    if not os.path.exists(os.path.join(folder, MODERN)):
+        _put(os.path.join(folder, MODERN), _fetch(MODERN_URL, MODERN_SHA))
+        did = True
     return did
 
 
 def drop_camera(openkh):
-    """The camera is switched off: our download goes, one the player has changed stays. True if it is gone."""
+    """The camera is switched off: our downloads go, one the player has changed stays. True if they are gone."""
     import hashlib
-    script = os.path.join(openkh, "mod", "kh1", "scripts", CAMERA)
-    try:
-        with open(script, "rb") as f:
-            if hashlib.sha256(f.read()).hexdigest() != CAMERA_SHA:
-                return False
-        os.remove(script)
-    except FileNotFoundError:
-        return True
-    return True
+    gone = True
+    for name, sha in ((CAMERA, CAMERA_SHA), (MODERN, MODERN_SHA)):
+        script = os.path.join(openkh, "mod", "kh1", "scripts", name)
+        try:
+            with open(script, "rb") as f:
+                ours = hashlib.sha256(f.read()).hexdigest() == sha
+            if ours:
+                os.remove(script)
+            gone = gone and ours
+        except FileNotFoundError:
+            pass
+    return gone
 
 
 def get_mods(openkh, game_dir, camera=True):
@@ -216,7 +251,7 @@ def get_mods(openkh, game_dir, camera=True):
         return True
     steps = [("Kairi's drawn face (Napstio)", face)]
     if camera:
-        steps.append(("KH2-style camera (camochase)", lambda: get_camera(openkh, game_dir)))
+        steps.append(("KH2-style camera (camochase) with Modern Camera (Mariano)", lambda: get_camera(openkh, game_dir)))
     for name, step in steps:
         try:
             if step():
@@ -235,6 +270,8 @@ def has_mod(key, openkh, game_dir):
     if key == "critical":
         return any(all(os.path.exists(os.path.join(folder, f)) for f in REFORM_NEEDS)   # (the game's folder: put there by hand)
                    for folder in (dll_folder(openkh), game_dir))
+    if key in REFORM_MORE:
+        return any(os.path.exists(os.path.join(folder, REFORM_MORE[key][0])) for folder in (dll_folder(openkh), game_dir))
     if os.path.exists(os.path.join(openkh, "mod", "kh1", "remastered", HD_MARK)):
         return True
     for lang in ("en", "dt", "fr", "gr", "it", "jp", "mx", "sp"):   # patched into the game's own files
@@ -280,6 +317,24 @@ def _take_critical(source, openkh, game_dir, progress):
     return True
 
 
+def _take_more(key, source, openkh):
+    """One of REFORM_MORE. Its loader only where there is none: Critical mode's may be newer."""
+    with tempfile.TemporaryDirectory() as tmp:
+        if os.path.isdir(source):
+            tmp = source
+        else:
+            _unpack(source, tmp)
+        found = {f.lower(): os.path.join(top, f) for top, _, files in os.walk(tmp) for f in files}
+        if any(f.lower() not in found for f in REFORM_MORE[key] + ("winmm.dll",)):
+            return False
+        for name in ("winmm.dll", "LICENSE-MinHook.txt") + REFORM_MORE[key][::-1]:   # (the .dll last: it is what counts as there)
+            target = os.path.join(dll_folder(openkh), name)
+            if name.lower() in found and (name == REFORM_MORE[key][0] or not os.path.exists(target)):
+                with open(found[name.lower()], "rb") as f:
+                    _put(target, f.read())
+    return True
+
+
 def _take_hd(source, openkh, game_dir, progress):
     """The patch's pictures as loose files: Panacea hands them to the game, whose own files stay as they are."""
     root = os.path.join(openkh, "mod", "kh1", "remastered")
@@ -320,12 +375,69 @@ def _take_hd(source, openkh, game_dir, progress):
     return True
 
 
-_TAKE = {"critical": (("reform", "re-form", "re_form"), _take_critical), "hd": (("hd textures", "hd_textures", "hd-textures", "texture_hd", ".kh1pcpatch"), _take_hd)}
+_TAKE = {"warp": (("savewarp", "save warp", "save-warp", "save_warp"), lambda source, openkh, *_: _take_more("warp", source, openkh)),
+         "antisora": (("antisora",), lambda source, openkh, *_: _take_more("antisora", source, openkh)),
+         "critical": (("reform", "re-form", "re_form"), _take_critical), "hd": (("hd textures", "hd_textures", "hd-textures", "texture_hd", ".kh1pcpatch"), _take_hd)}
+_failed = {}   # key: when its download failed
+
+
+def _fetch_hosted(key, openkh, game_dir, progress):
+    """One of HOSTED, downloaded and put in. True if it is in now, False if it failed a moment ago."""
+    import hashlib
+    import http.client
+    import time
+    import urllib.error
+    url, sha, size = HOSTED[key]
+    if key in _failed and time.monotonic() - _failed[key] < HOSTED_AGAIN:
+        return False
+    folder = os.path.join(openkh, "mod", "kh1")   # (the drive that gets the files anyway)
+    os.makedirs(folder, exist_ok=True)
+    try:
+        if shutil.disk_usage(folder).free < size + (1 << 30):
+            raise RuntimeError(f"it needs {size / 1e6:.0f} MB and 1 GB to spare on the drive with OpenKH")
+        with tempfile.TemporaryDirectory(prefix="tbo_download_", dir=folder) as tmp:
+            path = os.path.join(tmp, url.rsplit("/", 1)[1])
+            hashed, done, left = hashlib.sha256(), 0, 5
+            with open(path, "wb") as f:
+                while done < size:   # a line that breaks: on from there, five times
+                    try:
+                        with _open(url, done) as r:
+                            if done and getattr(r, "status", 0) != 206:   # (the whole file again)
+                                f.seek(0)
+                                f.truncate()
+                                hashed, done = hashlib.sha256(), 0
+                            while data := r.read(1 << 20):
+                                done += len(data)
+                                if done > size:
+                                    break
+                                f.write(data)
+                                hashed.update(data)
+                                progress(done / size * .7)
+                        if done < size:
+                            raise ConnectionError("the download stopped halfway")
+                    except urllib.error.HTTPError:   # (an answer, not a broken line)
+                        raise
+                    except (OSError, http.client.HTTPException):
+                        left -= 1
+                        if not left:
+                            raise
+                        time.sleep(RETRY_AFTER)
+            if done != size or hashed.hexdigest() != sha:
+                raise RuntimeError("the download isn't the file it should be")
+            if not _TAKE[key][1](path, openkh, game_dir, lambda part: progress(.7 + part * .3)):
+                raise RuntimeError("the download couldn't be unpacked")
+    except Exception:
+        _failed[key] = time.monotonic()
+        raise
+    _failed.pop(key, None)
+    return True
+
+
 _not_it = {}   # downloads that turned out to be something else, as they were
 
 
 def take_mod(key, openkh, game_dir, folders=None, progress=lambda f: None):
-    """Puts one of NEXUS in, out of the player's own download. True if it is in now, False if there is no download yet."""
+    """Puts one of NEXUS in: out of the player's own download, or else ours (HOSTED). True if it is in now, False if neither worked."""
     words, take = _TAKE[key]
     for folder in folders or (downloads(), desktop(), HERE):
         try:
@@ -345,7 +457,7 @@ def take_mod(key, openkh, game_dir, folders=None, progress=lambda f: None):
             except (zipfile.BadZipFile, EOFError, NotImplementedError, zipfile.zlib.error):
                 pass   # half downloaded, or another kind of file
             _not_it[path] = now
-    return False
+    return folders is None and key in HOSTED and _fetch_hosted(key, openkh, game_dir, progress)
 
 
 def take_file(path, openkh, game_dir, progress=lambda f: None):
@@ -357,7 +469,7 @@ def take_file(path, openkh, game_dir, progress=lambda f: None):
         except (zipfile.BadZipFile, EOFError, NotImplementedError, zipfile.zlib.error):
             pass
         except RuntimeError:
-            if key != "critical":   # (that one: not an archive at all. The other: no space on the disk)
+            if key == "hd":   # (the others: not an archive at all. The other: no space on the disk)
                 raise
     return None
 

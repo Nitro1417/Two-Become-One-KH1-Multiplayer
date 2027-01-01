@@ -302,6 +302,31 @@ How far its story is: variable B04 (exe+0x2DE9F60+0x904).
 - **Testing:** a hardware breakpoint taken off while the threads run can stay set in one of them: the game dies later of `80000004`, and
   the crash handler's own fault in mscordacwks.dll hides that. Stop the threads first. The log names such first faults now.
 
+### Wonderland (played from the Rabbit Hole to the keyhole, step 48, between two real games on one PC, 2027-01-01)
+
+How far its story is: variable B07 (exe+0x2DE9F60+0x907). Its rooms' versions are `kRoomSets` 54 to 63.
+
+- **Things of a room that change for good without a scene** (the bed pushed into the wall, a flower given a potion, the lamps) changed only in
+  the game of whoever did it: each game has its own copy, and the story's bytes alone move nothing before the room is loaded anew. The other
+  game now runs the same script of the same thing (`kh1_deed.hpp`, `HookPrompt` exe+0x1A4D00, `DeedFrame`), as soon as its player is free. A deed is known by
+  the bit it leaves (`DeedByte`). Scripts that leave the room (drinking: each player's own size) or hand something out are left out
+  (`OwnDeed`). Only for Wonderland so far (`DeedWorld`). An item given is command 0x10000 + the item, and costs only the giver.
+- **Between the two hearings** the court's "scene 1" keeps running while one walks freely (`kWalks`): not a scene for us, or the friend is drawn as Sora.
+- **The trial** (4/3 version 1, scene 2) is played like the race on Destiny Islands. The five boxes' order is thrown the same in both games
+  (`TrialDice`), and one yes counts for both. The friend's goes to the host first, so that two at the same moment agree. Leaving a box closed holds nobody.
+  Once it is chosen, what the other player still had open (a question, a text) is answered and passed by itself (`kTextPressed`): both come to the verdict together.
+- **The crank tower** has no HP: what its three cranks and the tower can still take are the room script's variables A18, A1C, A20 and A08
+  (exe+0x237E124 + 4 * number). `CrankShare` takes each player's hits off in both games.
+- **A Continue** and a change of the friend's that the host hadn't taken yet: the friend's game forgot it, the host still took it, and
+  a lamp burned in one game only until the next room. The friend takes such a change back now (`StoryFriend::Undone`), and the host drops what waits (`StoryContinued`).
+- **The Trickmaster** stood at the same place in both games with the same HP; the reward and the keyhole came to both.
+- **Things that ask which spell struck them** (script command 0x1D8: the two plants in the Lotus Forest, candles and fireplaces, two in Traverse Town's Third
+  District) remember it in their script alone, and the other player's spell is only shown here. `StruckShare` tells each such hit, the other game runs
+  it on its own copy (`kTrigger` kind 2). The plants' chests only appear once a player is near. Plants and fireplace were played; Traverse Town's two were not.
+- **Losing the tower fight** is one Game Over for both; Continue goes back to before the trial. Both verdicts were seen.
+- **The tea garden:** the chairs are deeds and come to both. The party starts by reading the picture twice, each player for themselves.
+- **Testing:** `mem.py warp` takes hexadecimal numbers. An entrance the world doesn't have crashes the game.
+
 ## Fights (step 3, 2026-12-30)
 
 `kh1_fight.cpp` (rules in `kh1_fight.hpp`), `kh1_down.cpp`, `kh1_gauge.cpp`. Seen between two real games on one PC in Agrabah.
@@ -541,7 +566,7 @@ Not yet played: a gift while they are in a menu, a full bag, a boss's orbs, Trin
 - **No logos** (`SkipLogos` in `kh1_title.cpp`): the title's steps 4 to 0x11 load and show three pictures, 300 frames each. All
   steps still run, with one frame for each picture; the last one waits until no look at the saves is under way (0x2EE8F50 = 0).
   The menu's opening (0x1A) is cut short once, the way a press does it. Only when the game starts, and only started for co-op.
-- The link's version is 15: both players need the same build.
+- The link's version is `kVersion` in `kh1_proto.hpp`: both players need the same build.
 
 ## Worlds that change Sora (played between two real games on one PC, 2026-12-31)
 

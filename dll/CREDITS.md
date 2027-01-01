@@ -26,6 +26,9 @@ None of these ship with this mod. The launcher downloads them from their makers,
 - **KH2-Style Camera** by camochase (MIT, https://github.com/Camochase/KH2-Style-Camera)
 - **LuaBackend** by Sirius902 and others (GPL-3.0, https://github.com/Sirius902/LuaBackend), which runs it
 - **Re:Form Difficulty** (Critical mode, https://www.nexusmods.com/kingdomheartsfinalmix/mods/346)
+- **Re:Form Save Warp** (https://www.nexusmods.com/kingdomheartsfinalmix/mods/310) and **Re:Form Anti-Sora Black Screen Fix**
+  (https://www.nexusmods.com/kingdomheartsfinalmix/mods/324)
+- **KH1 Modern Camera** by Mariano (MIT, https://www.nexusmods.com/kingdomheartsfinalmix/mods/304)
 - **HD Textures** by TieuLink (https://www.nexusmods.com/kingdomheartsfinalmix/mods/4)
 
 Opening chests during a fight is our own code, after the idea of KSX's *Open Chest in Battle*.

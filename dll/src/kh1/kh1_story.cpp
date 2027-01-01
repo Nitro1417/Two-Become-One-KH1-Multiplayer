@@ -17,6 +17,7 @@
 
 #include "kh1.hpp"
 #include "kh1_copy.hpp"
+#include "kh1_deed.hpp"
 #include "kh1_scenes.hpp"
 
 namespace kh1coop {
@@ -87,7 +88,12 @@ std::uint32_t g_ownOk = 0;                    // friend: the playthrough whose s
 bool g_ask = false;
 
 std::uint32_t Now(std::uintptr_t at) { return Read<std::uint32_t>(Exe() + at); }
-int Event() { return static_cast<int>(Now(kEventNumber)); }
+int Event() {
+    const int number = static_cast<int>(Now(kEventNumber));
+    return number && WalkScene(Now(kWorld), Now(kRoom), Now(kRoomSet), number) ? 0 : number;
+}
+bool InTrial() { return Trial(Now(kWorld), Now(kRoom), Now(kRoomSet), Event()); }
+bool PlayedHere() { return Played(Now(kWorld), Now(kRoom), Event()) && (Now(kWorld) != 4 || InTrial()); }
 bool InPlay() { const std::uint32_t m = Now(kAppMode); return m == kModeRoom || m == 7 || m == 9 || m == kModeLand || m == 11; }
 
 struct Piece { std::uintptr_t at; int from, size; };
@@ -120,6 +126,9 @@ constexpr int kOpening = 1;
 bool Opening() { return Now(kWorld) == kDive && !Now(kRoom) && Event() == kOpening; }
 
 const Pose* Peer() { return LinkPeerAgeMs() < 2000 ? LinkNewest() : nullptr; }
+
+constexpr std::uint32_t kContinueMs = 3000;
+std::uint32_t g_continuedAt = 0 - kContinueMs;  // our player's last Continue
 
 // Brings both stories together; only at a moment when no script of ours is looking.
 void Settle(const char* when, bool calm = false) {
@@ -268,13 +277,188 @@ void StandWhereTheyDid() {
 bool g_played = false, g_playWaits = false;
 std::uint32_t g_playSince = 0;
 bool WaitsForTheirs(const Pose* peer) {
+    if (InTrial()) return g_playWaits = false;  // one choice ends it for both
     if (PlaysInScene()) return g_played = true, g_playWaits = false;
-    const bool over = g_played && Played(Now(kWorld), Now(kRoom), Event()) && !Now(kLoading);
+    const bool over = g_played && PlayedHere() && !Now(kLoading);
     const bool wait = over && g_together && peer && peer->event == Event() && peer->field;
     if (!over) g_played = false;
     if (wait && !g_playWaits) g_playSince = GetTickCount(), Log("story: scene %d: ours is over, the other player still plays", Event());
     if (!wait && over) g_played = false, Log("story: scene %d: both are done", Event());
     return g_playWaits = wait;
+}
+
+// What one player does to a thing of the room for good, the other game does too (kh1_deed.hpp).
+using PromptFn = std::uint32_t(__fastcall*)(std::uintptr_t, std::uint64_t, std::int32_t);
+PromptFn g_prompt = nullptr;
+DeedWatch g_deed;
+DeedQueue g_deeds;
+Deed g_lastDeed = {};
+bool g_deedForThem = false;
+const std::uint8_t* Stands() { return reinterpret_cast<const std::uint8_t*>(Exe() + kStoryB); }
+
+// Is what the thing does then for both? Read from its own script.
+bool DeedOfBoth(std::uint32_t id, int entry) {
+    const int n = static_cast<int>(Now(kRoomThreadCount));
+    for (int i = 0; i < n && i < 128; ++i) {
+        const std::uintptr_t t = Exe() + kRoomThreads + static_cast<std::uintptr_t>(i) * kThreadSize;
+        if (Read<std::uint32_t>(t + kThreadOf) != id) continue;
+        const auto code = Read<std::uintptr_t>(t + kThreadCode);
+        const std::uint32_t at = Read<std::uint32_t>(t + entry);
+        if (!code || at > 0x8000) return false;
+        for (std::uint32_t k = at; k < at + 2000; ++k) {
+            const std::uint32_t word = Read<std::uint32_t>(code + k * 4);
+            if (word >> 24 == 5) return k > at;
+            if (OwnDeed(word)) return false;
+        }
+        return false;
+    }
+    return false;
+}
+
+void DeedBegins(std::uint32_t id, std::int32_t how) {
+    if (!g_on || g_deedForThem || !DeedWorld(Now(kWorld)) || Event() || Now(kLoading) || (id >> 16 != 4 && id >> 16 != 5)) return;
+    if (DeedOfBoth(id, how == kDeedHit ? kThreadOnHit : kThreadOnPrompt)) g_deed.Begin(id, how, Stands(), GetTickCount());
+}
+
+std::uint32_t __fastcall HookPrompt(std::uintptr_t actor, std::uint64_t two, std::int32_t command) {
+    if (command >= 0) DeedBegins(Read<std::uint32_t>(actor + kId), command);
+    return g_prompt(actor, two, command);
+}
+
+void DeedFrame(const Pose* peer, bool free) {
+    if (Now(kLoading) || Event()) g_deed.End();
+    if (g_deed.Frame(Stands(), Now(kInCutscene) & kEventBit, GetTickCount(), &g_lastDeed)) {
+        g_lastDeed.world = static_cast<std::uint8_t>(Now(kWorld)), g_lastDeed.room = static_cast<std::uint8_t>(Now(kRoom)), g_lastDeed.set = static_cast<std::uint8_t>(Now(kRoomSet));
+        Log("story: our player changed %X for good (command %d, byte %X bits %X)", g_lastDeed.id, g_lastDeed.how, g_lastDeed.at, g_lastDeed.bits);
+    }
+    if (!peer) return g_deeds.Silent();
+    g_deeds.Heard(peer->deed);
+    Deed d;
+    if (!free || Down() || !g_deeds.Next(Now(kWorld), Now(kRoom), Now(kRoomSet), Stands(), &d)) return;
+    std::uintptr_t thing = 0;
+    for (int i = 0; i < kActorCount && !thing; ++i) {
+        const std::uintptr_t a = Exe() + kActors + static_cast<std::uintptr_t>(i) * kActorSize;
+        if ((Read<std::uint32_t>(a + kStatus) & 3) == 1 && Read<std::uint32_t>(a + kId) == d.id) thing = a;
+    }
+    Log("story: %X changes here as well, as the other player did it (command %d)%s", d.id, d.how, thing ? "" : ": it isn't here");
+    if (!thing || !DeedOfBoth(d.id, d.how == kDeedHit ? kThreadOnHit : kThreadOnPrompt)) return;
+    g_deedForThem = true;
+    if (d.how == kDeedHit) g_trigger(static_cast<std::int32_t>(d.id), 4, nullptr);
+    else if (d.how >= 0) g_prompt(thing, 0, d.how);
+    g_deedForThem = false;
+}
+
+StruckShare g_struck;
+// The script of a thing in this room that waits for that kind of hit, 0 = it doesn't.
+std::uintptr_t StruckThread(std::uint32_t id, std::uint32_t kind) {
+    const int n = static_cast<int>(Now(kRoomThreadCount));
+    for (int i = 0; i < n && i < 128; ++i) {
+        const std::uintptr_t t = Exe() + kRoomThreads + static_cast<std::uintptr_t>(i) * kThreadSize;
+        if (Read<std::uint32_t>(t + kThreadOf) != id) continue;
+        const auto code = Read<std::uintptr_t>(t + kThreadCode);
+        const std::uint32_t at = Read<std::uint32_t>(t + kThreadOnStruck);
+        if (!code || at > 0x8000) return 0;
+        return WantsKind([&](std::uint32_t k) { return Read<std::uint32_t>(code + (at + k) * 4); }, kind) ? t : 0;
+    }
+    return 0;
+}
+void StruckHere(std::uint32_t id) {  // ours, just now
+    if (!g_on || g_deedForThem || !StruckWorld(Now(kWorld)) || Event() || Now(kLoading) || id >> 16 != 4) return;
+    for (std::uint32_t kind = 2; Spell(kind); ++kind)
+        if (const std::uintptr_t t = StruckThread(id, kind); t && Read<std::uint32_t>(t + kThreadKind) == kind) {
+            g_struck.Did(Now(kWorld), Now(kRoom), Now(kRoomSet), id, kind);
+            Log("story: our player's spell (%u) struck %X", kind, id);
+        }
+}
+void StruckFrame(const Pose* peer) {
+    if (!peer) return g_struck.Silent();
+    std::uint32_t id = 0, kind = 0;
+    if (!g_struck.Next(peer->struck, Now(kWorld), Now(kRoom), Now(kRoomSet), !Event() && !Now(kLoading) && !(Now(kInCutscene) & kEventBit), &id, &kind) ||
+        !StruckWorld(Now(kWorld)) || !StruckThread(id, kind)) return;
+    alignas(16) static std::uint8_t hit[0x100], info[0x40];
+    std::memcpy(hit + kHitKindOf, &kind, 4);
+    const std::uint32_t handle = Call<std::uint32_t(__fastcall*)(std::uintptr_t)>(kHandleOf)(reinterpret_cast<std::uintptr_t>(hit));
+    std::memcpy(info + kHitHandle, &handle, 4);
+    Log("story: %X is struck here as well, by the other player's spell (%u)", id, kind);
+    g_deedForThem = true;
+    g_trigger(static_cast<std::int32_t>(id), kTriggerStruck, info);
+    g_deedForThem = false;
+}
+
+CrankShare g_cranks;
+void CrankFrame(const Pose* peer) {
+    constexpr std::uint32_t kCourt = 3, kTrialSet = 1;
+    if (Now(kWorld) != 4 || Now(kRoom) != kCourt || Now(kRoomSet) != kTrialSet || Now(kLoading) || Event()) return g_cranks.Forget();
+    const auto var = [](int number) { return Exe() + kRoomVars + static_cast<std::uintptr_t>(number) * 4; };
+    std::int32_t is[CrankShare::kParts], was[CrankShare::kParts];
+    for (int i = 0; i < CrankShare::kParts; ++i) is[i] = was[i] = Read<std::int32_t>(var(kCrankVars[i]));
+    if (!g_cranks.Frame(is, g_together && peer && !peer->event, peer ? peer->cranks : nullptr)) return;
+    for (int i = 0; i < CrankShare::kParts; ++i)
+        if (is[i] != was[i]) Write<std::int32_t>(var(kCrankVars[i]), is[i]), Log("story: the tower's part %d: %d > %d by the other player", i, was[i], is[i]);
+    if (!Now(kRoomVars + kCrankState * 4)) Write<std::uint32_t>(var(kCrankState), 1);
+}
+
+using CommandFn = std::uint64_t(__fastcall*)(std::uintptr_t);
+using AnswerFn = void(__fastcall*)(std::int32_t);
+CommandFn g_random = nullptr, g_ask58 = nullptr;
+AnswerFn g_answer = nullptr;
+TrialDice g_dice;
+bool g_diceCold = false;       // until both are at the trial's start
+std::uint8_t g_pick = 0;       // the box chosen here, its id's low byte
+std::uint8_t g_wish = 0;       // the friend's, until the host's game has it
+std::uint32_t g_askedBy = 0;   // whose question is open, or was last
+bool g_theirPick = false;      // g_pick is the other player's
+bool g_pickForThem = false;    // the question that comes now has been answered by the other player
+
+std::uint64_t __fastcall HookRandom(std::uintptr_t thread) {
+    if (!g_on || !InTrial()) return g_random(thread);
+    if (g_diceCold) {  // both are at the start of it: the host's count of scenes is known to both
+        const Pose* peer = Peer();
+        g_dice.Seed(!LinkHost() && g_together && peer ? peer->eventCount : g_scene.count), g_diceCold = false;
+    }
+    const std::uintptr_t top = thread + kThreadStack + static_cast<std::intptr_t>(Read<std::int32_t>(thread + kThreadTop)) * 4;
+    Write<std::int32_t>(top, g_dice.Throw(Read<std::int32_t>(top)));
+    return 2;
+}
+
+std::uint64_t __fastcall HookAsk(std::uintptr_t thread) {
+    g_askedBy = Read<std::uint32_t>(thread + kThreadOf);
+    return g_ask58(thread);
+}
+
+void __fastcall HookAnswer(std::int32_t line) {
+    if (g_pickForThem && g_askedBy == (0x40000u | g_pick)) {
+        g_pickForThem = false, line = 1;
+    } else if (g_on && InTrial() && TrialBox(g_askedBy) && line == 1) {
+        // Two at the same moment: the host's counts. So the friend's yes is a no here until the host's game has chosen that box as well.
+        const bool asks = !LinkHost() && g_together && Peer();
+        (asks ? g_wish : g_pick) = static_cast<std::uint8_t>(g_askedBy);
+        Log("story: trial: our player chose %X%s", g_askedBy, asks ? ", the host hears of it" : "");
+        if (asks) line = 2;
+    }
+    g_answer(line);
+}
+
+void TrialFrame(const Pose* peer) {
+    if (Now(kLoading) || Now(kWorld) != 4 || Now(kRoom) != 3) return void((g_pick = g_wish = 0, g_pickForThem = g_theirPick = false));
+    // The other player has chosen: what is left to read or to answer here goes by itself, as if our player pressed. Yes for that
+    // box, no for any other; then the verdict, in both games.
+    const std::uint8_t theirs = g_theirPick ? g_pick : !g_pick && g_together && peer ? peer->pick : 0;
+    if (theirs && InTrial() && !PlaysInScene()) {
+        if (TrialBox(g_askedBy) && Now(kQuestionOpen) & 1) Write<std::int32_t>(Exe() + kQuestionRow, g_pickForThem && g_askedBy == (0x40000u | theirs) ? 0 : 1);
+        Write<std::uint32_t>(Exe() + kTextPressed, Now(kTextPressed) | 1);
+        return;
+    }
+    if (!InTrial() || g_pick || g_pickForThem || !g_together || !peer || !peer->pick || !PlaysInScene() || Down()) return;
+    const std::uint32_t id = 0x40000 | peer->pick;
+    for (int i = 0; TrialBox(id) && i < kActorCount; ++i) {
+        const std::uintptr_t a = Exe() + kActors + static_cast<std::uintptr_t>(i) * kActorSize;
+        if ((Read<std::uint32_t>(a + kStatus) & 3) != 1 || Read<std::uint32_t>(a + kId) != id) continue;
+        g_pick = peer->pick, g_pickForThem = g_theirPick = true;
+        Log("story: trial: %X, as the other player chose", id);
+        constexpr std::int32_t kExamine = 85;
+        return void(g_prompt(a, 0, kExamine));
+    }
 }
 
 std::uint64_t __fastcall HookRun() {
@@ -295,6 +479,10 @@ std::uint64_t __fastcall HookRun() {
     const int start = g_scene.Frame(id, g_together, AfterPick(Now(kWorld), Now(kRoom), theirs) ? 0 : theirs, peer ? peer->eventCount : 0);
     const bool free = !id && !g_small && !Now(kEventLoading) && !(Now(kInCutscene) & (kEventBit | 4)) && !(Now(kScriptMore) & 0x3000) &&
                       !Now(kLoading) && !Now(kMenuOpen);
+    DeedFrame(peer, free && !start);
+    StruckFrame(peer);
+    CrankFrame(peer);
+    TrialFrame(peer);
     if (start && start <= SceneShare::kTalk && free) Settle("before their scene", true), StandWhereTheyDid();
     if (start == SceneShare::kTalk && free) {
         g_trigger(static_cast<std::int32_t>(peer->talk & ~kKindMask), peer->talk & kKindMask ? 4 : 0, nullptr);
@@ -334,7 +522,7 @@ std::uint64_t __fastcall HookRun() {
     // Many never say that they can be skipped (Cid's first words): one that opens a room, or that moves the story.
     const bool story = Event() && Now(kInCutscene) & kEventBit && Now(kWorld) != kDive && (g_opens || MovesStory(Now(kWorld), Now(kRoom), Now(kRoomSet), Event()));
     static bool held = false;
-    const bool after = AfterPick(Now(kWorld), Now(kRoom), id), played = Played(Now(kWorld), Now(kRoom), Event());
+    const bool after = AfterPick(Now(kWorld), Now(kRoom), id), played = PlayedHere();
     static int was = 0;
     if (played && id != was) g_gate.Anew();
     was = id;
@@ -367,9 +555,10 @@ std::uint64_t __fastcall HookRun() {
 void __fastcall HookStart(void* script, std::int32_t number) {
     const int before = Event();
     if (number && !before) g_tookCamera = Now(kScriptMore) & kCameraTaken, g_hidHud = (Now(kStateFlags) & kHudHidden) == kHudHidden;
+    if (g_on && Trial(Now(kWorld), Now(kRoom), Now(kRoomSet), number)) g_pick = g_wish = 0, g_pickForThem = g_theirPick = false, g_diceCold = true;
     g_start(script, number);
     g_hidden = false;
-    if (!g_on || !number || before == number) return;
+    if (!g_on || !number || before == number || WalkScene(Now(kWorld), Now(kRoom), Now(kRoomSet), number)) return;
     const Pose* peer = Peer();
     if (!before) g_opens = !g_walked && !g_forThem;
     if (!before) g_small = !g_forThem && g_controls && OnesOwnTalk(g_talk) && SmallTalk(Now(kWorld), Now(kRoom), Now(kRoomSet), number);
@@ -385,7 +574,9 @@ void __fastcall HookStart(void* script, std::int32_t number) {
 void __fastcall HookTrigger(std::int32_t id, std::int32_t kind, void* info) {
     if ((kind == 0 || kind == 4) && !(Now(kInCutscene) & kEventBit) && !Event())
         g_talk = static_cast<std::uint32_t>(id) | (kind ? kKindMask : 0), g_talkAt = GetTickCount(), g_controls = false;
+    if (kind == 4) DeedBegins(static_cast<std::uint32_t>(id), kDeedHit);
     g_trigger(id, kind, info);
+    if (kind == kTriggerStruck) StruckHere(static_cast<std::uint32_t>(id));
     if (g_log && !Now(kLoading)) {
         static std::int32_t was[2];
         if (was[0] != id || was[1] != kind) Log("watch: trigger %X kind %d state %X more %X", id, kind, Now(kStateFlags), Now(kScriptMore));
@@ -393,7 +584,8 @@ void __fastcall HookTrigger(std::int32_t id, std::int32_t kind, void* info) {
     }
 }
 
-std::uint64_t __fastcall HookGiveControls() { return Holds() ? kOpWait : g_giveControls(); }
+// (in the trial one gets them back after every box one leaves closed: nothing to wait for)
+std::uint64_t __fastcall HookGiveControls() { return !InTrial() && Holds() ? kOpWait : g_giveControls(); }
 
 std::int32_t __fastcall HookSetOf(std::int32_t world, std::int32_t room) {
     const std::uintptr_t from = reinterpret_cast<std::uintptr_t>(_ReturnAddress()) - Exe();
@@ -447,7 +639,7 @@ void FriendFrame(std::uint32_t nowMs) {
     }
     if (Now(kLoading) || !g_calm.Calm() || nowMs - g_sentAt < (g_calm.Starts() ? kStartsMs : kEditsMs)) return;
     const auto& edits = g_share.Edits(story);
-    if (edits.empty()) return;
+    if (edits.empty() && !g_share.Undone()) return;
     static std::uint32_t told = 0;
     if (told != g_share.Number()) Log("story: %zu changes for the host", edits.size());
     told = g_share.Number();
@@ -491,9 +683,9 @@ void CloseSigns() {  // open, it would show the next room's text of that number 
 bool InMatch() { return g_on && Event() && (Now(kInCutscene) & (kMatchBits | kEventBit)) == kMatchBits; }
 bool PlaysInScene() {
     const auto sora = Read<std::uintptr_t>(Exe() + kSoraActor);
-    return g_on && sora && Played(Now(kWorld), Now(kRoom), Event()) && !g_gate.Waits() && !(Read<std::uint32_t>(sora + kNotMine) & 1);
+    return g_on && sora && PlayedHere() && !g_gate.Waits() && !(Read<std::uint32_t>(sora + kNotMine) & 1);
 }
-bool SpotPlays() { return g_together && Played(Now(kWorld), Now(kRoom), Event()); }
+bool SpotPlays() { return g_together && PlayedHere(); }
 bool PlayWaits() { return g_playWaits; }
 bool InScene() { return SceneId() != 0 && !InMatch() && !PlaysInScene(); }
 
@@ -503,6 +695,10 @@ void StoryInit(bool solo) {
     g_on = Hook(kRunScripts, reinterpret_cast<void*>(&HookRun), reinterpret_cast<void**>(&g_run)) &&
            Hook(kStartEvent, reinterpret_cast<void*>(&HookStart), reinterpret_cast<void**>(&g_start)) &&
            Hook(kTrigger, reinterpret_cast<void*>(&HookTrigger), reinterpret_cast<void**>(&g_trigger)) &&
+           Hook(kScriptDice, reinterpret_cast<void*>(&HookRandom), reinterpret_cast<void**>(&g_random)) &&
+           Hook(kAsk, reinterpret_cast<void*>(&HookAsk), reinterpret_cast<void**>(&g_ask58)) &&
+           Hook(kAnswer, reinterpret_cast<void*>(&HookAnswer), reinterpret_cast<void**>(&g_answer)) &&
+           Hook(kPrompt, reinterpret_cast<void*>(&HookPrompt), reinterpret_cast<void**>(&g_prompt)) &&
            Hook(kGiveControls, reinterpret_cast<void*>(&HookGiveControls), reinterpret_cast<void**>(&g_giveControls)) &&
            Hook(kSetOf, reinterpret_cast<void*>(&HookSetOf), reinterpret_cast<void**>(&g_setOf));
     if (!g_on) Log("story: OFF: each player has their own scenes and story");
@@ -514,6 +710,10 @@ void StoryPlace(Pose* mine) {
     mine->eventCount = g_scene.count;
     if (const auto all = Read<std::uintptr_t>(Exe() + kCharacters)) mine->locked = static_cast<std::uint8_t>(Read<std::uint32_t>(all + kLocked));
     mine->skips = g_skips;
+    mine->deed = g_lastDeed;
+    mine->struck = g_struck.ours;
+    mine->pick = g_pick ? g_pick : g_wish;
+    std::memcpy(mine->cranks, g_cranks.told, sizeof(mine->cranks));
     mine->eventPlaces = g_scene.places;
     if (Event()) mine->holds |= (g_tookCamera ? 64 : 0) | (g_hidHud ? 128 : 0);
     if (g_gate.Came()) mine->holds |= 16;
@@ -570,10 +770,12 @@ void StoryHeard(const void* data, int len) {
     std::memcpy(&p, data, len);
     if (p.magic != kStoryMagic || p.version != kVersion || p.size != len - kHead) return;
     if (p.kind == kEdits && LinkHost()) {
+        if (GetTickCount() - g_continuedAt < kContinueMs) return;
         if (p.life != g_life || p.number == g_answered || (!g_edits.empty() && p.number == g_editsNumber) || p.size % sizeof(StoryEdit)) return;
         g_edits.resize(p.size / sizeof(StoryEdit));
         std::memcpy(g_edits.data(), p.data, p.size);
         g_editsNumber = p.number;
+        if (g_edits.empty()) g_answered = p.number;  // they have taken it back
     } else if (p.kind == kWhole && !LinkHost() && p.part < kParts && p.size == (std::min)(kPart, kStoryBytes - p.part * kPart)) {
         if (g_haveTheirs && p.life == g_theirLife && p.number <= g_theirNumber) return;
         if (p.number != g_comingNumber || p.life != g_comingLife) g_comingParts = 0, g_comingNumber = p.number, g_comingLife = p.life;
@@ -585,6 +787,14 @@ void StoryHeard(const void* data, int len) {
         g_theirLife = p.life, g_theirNumber = p.number, g_theirAnswered = p.answered;
         if (p.calm) std::memcpy(g_theirCalm, g_theirs, kStoryBytes), g_theirCalmLife = p.life, g_theirCalmAnswered = p.answered;
     }
+}
+
+// The room starts again. What the friend changed and we haven't taken yet: if they continue with us, theirs forgets it just now, and
+// what still holds they tell us again.
+void StoryContinued() {
+    g_continuedAt = GetTickCount();
+    g_edits.clear();
+    g_deeds.Drop();
 }
 
 std::uint32_t SceneHeldMs() { return g_waits ? g_scene.HeldMs() : g_playWaits ? GetTickCount() - g_playSince : 0; }

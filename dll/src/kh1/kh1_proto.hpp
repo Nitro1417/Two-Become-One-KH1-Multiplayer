@@ -20,7 +20,7 @@ constexpr bool TagsDiffer() {
     return true;
 }
 static_assert(TagsDiffer(), "two messages begin alike: whoever looks first takes both");
-constexpr std::uint16_t kVersion = 19;            // raised when Pose or a rule of the two changes: both players need the same
+constexpr std::uint16_t kVersion = 20;            // raised when Pose or a rule of the two changes: both players need the same
 constexpr int kMotionSlots = 352;                 // a .mset's slot table
 
 enum class Character : std::uint8_t { kSora, kRiku, kKairi, kCount };
@@ -37,6 +37,22 @@ constexpr std::uint8_t kRuns = 128;       // this game runs the enemies of its r
 constexpr std::uint8_t kNoEntrance = 0xFF;
 
 #pragma pack(push, 1)
+// A player did something to a thing of the room that stays so (kh1_deed.hpp): the other game does the same.
+struct Deed {
+    std::uint8_t count;       // goes up with each
+    std::uint8_t world, room, set;
+    std::uint32_t id;         // the thing
+    std::int32_t how;         // the command picked at its prompt, or kDeedHit: something was done to it
+    std::uint16_t at;         // the story byte it changed, from kStoryB, and which bits of it were set
+    std::uint8_t bits;
+};
+// The last things of the room their spells struck that ask which spell it was (kh1_deed.hpp), the newest at (count - 1) % 4.
+struct Struck {
+    std::uint8_t count;
+    std::uint8_t world, room, set;
+    std::uint16_t thing[4];   // id & 0xFFFF: all of them are 0x4xxxx
+    std::uint8_t kind[4];
+};
 struct Pose {
     std::uint32_t magic;
     std::uint16_t version;
@@ -69,6 +85,10 @@ struct Pose {
     std::uint32_t lender;     // the enemy whose motions they have for a moment (kh1_grab.cpp), 0 = none
     std::uint8_t voice, voiceCount;  // the last line of a fight they said, how many so far (kh1_voice.cpp)
     std::uint8_t locked;      // what they can't use yet: 8 magic, 0x10 items, 0x20 talking
+    Deed deed;                // what they did last to a thing of the room
+    Struck struck;
+    std::uint8_t pick;        // the box of the trial they chose (kTrialBoxes), 0 = none yet
+    std::uint8_t cranks[4];   // what they have taken off the crank tower's parts so far (CrankShare)
 };
 #pragma pack(pop)
 

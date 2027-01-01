@@ -116,7 +116,7 @@ std::uint32_t __fastcall HookList() {
 
 using CopyFn = void(__fastcall*)();
 CopyFn g_copyBack = nullptr, g_copyMake = nullptr;
-void __fastcall HookCopyBack() { g_copyBack(), FightContinued(), DropsContinued(); }
+void __fastcall HookCopyBack() { g_copyBack(), StoryContinued(), FightContinued(), DropsContinued(); }
 void __fastcall HookCopyMake() { g_copyMake(), FightCopied(), DropsCopied(); }
 
 }  // namespace

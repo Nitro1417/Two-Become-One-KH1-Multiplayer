@@ -17,7 +17,7 @@ constexpr StoryScene kStoryScenes[] = {
     {3, 0, 5, 5}, {3, 0, 5, 6}, {3, 1, 2, 1}, {3, 2, 4, 1}, {3, 4, 2, 1}, {3, 5, 2, 1}, {3, 10, 2, 3}, {3, 19, 0, 2},
     {3, 22, 2, 2}, {3, 22, 3, 1}, {3, 24, 2, 1}, {3, 25, 2, 1}, {3, 25, 3, 1},
     // Wonderland
-    {4, 0, 0, 1}, {4, 0, 0, 50}, {4, 0, 12, 50}, {4, 0, 13, 50}, {4, 1, 0, 1}, {4, 1, 0, 3}, {4, 2, 0, 1}, {4, 2, 0, 2},
+    {4, 3, 1, 2}, {4, 0, 0, 1}, {4, 0, 0, 50}, {4, 0, 12, 50}, {4, 0, 13, 50}, {4, 1, 0, 1}, {4, 1, 0, 3}, {4, 2, 0, 1}, {4, 2, 0, 2},
     {4, 3, 0, 1}, {4, 3, 1, 6}, {4, 3, 1, 9}, {4, 6, 14, 1}, {4, 7, 14, 5}, {4, 8, 14, 5}, {4, 9, 14, 1},
     // Agrabah
     {8, 0, 4, 1}, {8, 0, 13, 1},
@@ -40,6 +40,10 @@ constexpr StoryScene kSmallTalks[] = {
     {4, 7, 14, 3}, {4, 7, 14, 4}, {4, 8, 14, 2}, {4, 8, 14, 3}, {4, 8, 14, 4}, {11, 1, 4, 2}, {11, 2, 1, 1}, {11, 6, 6, 1},
 };
 
+// Scenes to the game that only hold the talks of a place while one walks about as ever, for as long as one likes: the Queen's court
+// between the two hearings. To us there is no scene then.
+constexpr StoryScene kWalks[] = {{4, 3, 1, 1}};
+
 template <int N>
 constexpr bool Among(const StoryScene (&list)[N], std::uint32_t world, std::uint32_t room, std::uint32_t set, int scene) {
     for (const StoryScene& s : list)
@@ -48,5 +52,7 @@ constexpr bool Among(const StoryScene (&list)[N], std::uint32_t world, std::uint
 }
 constexpr bool MovesStory(std::uint32_t world, std::uint32_t room, std::uint32_t set, int scene) { return Among(kStoryScenes, world, room, set, scene); }
 constexpr bool SmallTalk(std::uint32_t world, std::uint32_t room, std::uint32_t set, int scene) { return Among(kSmallTalks, world, room, set, scene); }
+
+constexpr bool WalkScene(std::uint32_t world, std::uint32_t room, std::uint32_t set, int scene) { return Among(kWalks, world, room, set, scene); }
 
 }  // namespace

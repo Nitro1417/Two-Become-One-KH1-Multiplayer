@@ -64,6 +64,7 @@ void StoryLoaded() { ++g_storyLoads; }
 void FightForget() { ++g_forgot; }
 int g_copied = 0, g_continued = 0;
 void FightCopied() { ++g_copied; }
+void StoryContinued() {}
 void FightContinued() { ++g_continued; }
 void KeepSetting(const char* key, const char* value) { g_kept = std::string(key) + "=" + value; }
 bool FightTogether() { return g_together; }

@@ -211,6 +211,25 @@ constexpr std::uint32_t kThreadOver = 8;
 constexpr Function kRunScripts {0x1A2320, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "scripts, a frame"};
 constexpr Function kStartEvent {0x1A38A0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "start a scene"};
 constexpr Function kTrigger {0x1A1A10, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x56, 0x48}, "talk to something"};
+// The scripts' dice, and their questions: kAsk opens one (its answer's variable, how many lines, ...: four numbers off the stack), kAnswer
+// hears which line was picked, from 1.
+constexpr Function kScriptDice {0x1A83E0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x63}, "script: a random number"};
+constexpr Function kAsk {0x1B8EC0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x44, 0x8B, 0x91, 0x18, 0x02, 0x00}, "script: a question"};
+constexpr Function kAnswer {0x1B8FB0, {0x48, 0x8B, 0x05, 0x29, 0x97, 0x1C, 0x02, 0x83, 0x25, 0xD2, 0x95, 0x1C}, "a question's answer"};
+constexpr std::uintptr_t kQuestionOpen = 0x2382590;  // u32, bit 0: until it is answered
+constexpr std::uintptr_t kQuestionRow = 0x2340738, kTextPressed = 0x298CA98;  // i32 from 0; u32, bit 0: on with the text, or that row is the answer
+// (actor, -, command) each frame somebody stands before a thing with a prompt: -1 = only there, else the command that was picked.
+constexpr Function kPrompt {0x1A4D00, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "prompt of a thing"};
+constexpr std::uintptr_t kRoomThreads = 0x2382AD0, kRoomThreadCount = 0x237F4E4;  // the room's script threads, kThreadSize each
+// The room scripts' own variables, from number 0x900 on, 4 bytes each; gone with the room.
+constexpr std::uintptr_t kRoomVars = 0x237E124;
+constexpr int kCrankVars[4] = {0xA18, 0xA1C, 0xA20, 0xA08};  // of the Queen's court: what each crank, and then the tower, still takes
+constexpr int kThreadOnStruck = 0xA0, kThreadKind = 0x334;  // where what it does when something strikes it begins; which kind of hit that was
+// A hit as kTrigger wants it for kind 2: a handle at kHitHandle of what it is given, and in what that stands for the kind.
+constexpr int kTriggerStruck = 2, kHitHandle = 0x2C, kHitKindOf = 4;
+constexpr int kCrankState = 0xA28;  // 0 = not hit yet, 1 = hit
+constexpr int kCrankHow = 0xA24;    // 3 = all cranks are broken: the tower itself can be hit
+constexpr int kThreadCode = 0x80, kThreadOnPrompt = 0xB4, kThreadOnHit = 0x9C;  // its instructions; where what it does then begins
 // The scripts' own camera, which moves along only while this bit of kScriptMore is set. What somebody touches can take it before
 // it starts its scene (the mushroom in the Secret Place): without it that scene stands at its first move of the camera for ever.
 constexpr std::uint32_t kCameraTaken = 0x400;

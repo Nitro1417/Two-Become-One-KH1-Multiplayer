@@ -68,7 +68,7 @@ private:
 // Scenes to the game in which the player plays: one runs as oneself there and sees the other, both start together, and what comes
 // after it waits for both. The race on the island.
 struct PlayedScene { std::uint8_t world, room, event; };
-constexpr PlayedScene kPlayed[] = {{1, 2, 3}};
+constexpr PlayedScene kPlayed[] = {{1, 2, 3}, {4, 3, 2}};  // ({4, 3, 2}: only in the version with the trial, see Trial)
 constexpr bool Played(std::uint32_t world, std::uint32_t room, int event) {
     for (const PlayedScene& p : kPlayed)
         if (p.world == world && p.room == room && p.event == event) return true;
@@ -169,9 +169,9 @@ class StoryFriend {
 public:
     static constexpr int kMost = 240;  // edits in one packet
     bool On() const { return on_; }
-    void Off() { on_ = false, sent_.clear(); }
+    void Off() { on_ = undone_ = false, sent_.clear(); }
     // From here on our story is the host's: what differs now is theirs to give.
-    void Begin(const std::uint8_t* story) { std::memcpy(base_, story, kStoryBytes), on_ = joins_ = true, sent_.clear(), std::memset(told_, 0, sizeof(told_)), ++number_; }
+    void Begin(const std::uint8_t* story) { std::memcpy(base_, story, kStoryBytes), on_ = joins_ = true, undone_ = false, sent_.clear(), std::memset(told_, 0, sizeof(told_)), ++number_; }
 
     // Our own changes the host doesn't have yet, the same packet until it is answered or there are more.
     const std::vector<StoryEdit>& Edits(const std::uint8_t* story) {
@@ -182,10 +182,14 @@ public:
         const bool same = all.size() == sent_.size() && (all.empty() || !std::memcmp(all.data(), sent_.data(), all.size() * sizeof(StoryEdit)));
         if (!same && !all.empty()) {
             for (const StoryEdit& e : sent_) tried_[e.at] = e.is, told_[e.at] = true;  // the host may still take this one
-            sent_ = std::move(all), ++number_;
+            sent_ = std::move(all), ++number_, undone_ = false;
+        } else if (!same) {  // a Continue took all of it back
+            for (const StoryEdit& e : sent_) tried_[e.at] = e.is, told_[e.at] = true;
+            sent_.clear(), ++number_, undone_ = true;
         }
         return sent_;
     }
+    bool Undone() const { return undone_; }  // the host has to hear that there is nothing any more
     std::uint32_t Number() const { return number_; }  // of that packet
 
     // Puts the host's story into ours, except for changes of ours it has no answer to. Returns how many bytes changed.
@@ -193,9 +197,10 @@ public:
         if (!on_) return 0;
         for (int i = 0; i < kStoryBytes; ++i)  // it took what we had before our last change: that one is still to come
             if (told_[i] && host[i] == tried_[i]) base_[i] = host[i], told_[i] = false, Unsend(i);
-        if (!sent_.empty() && answered == number_) {
-            for (const StoryEdit& e : sent_) base_[e.at] = e.is, told_[e.at] = false;
-            sent_.clear();
+        if ((!sent_.empty() || undone_) && answered == number_) {  // whatever it had before that one, it won't take any more
+            for (const StoryEdit& e : sent_) base_[e.at] = e.is;
+            std::memset(told_, 0, sizeof(told_));
+            sent_.clear(), undone_ = false;
         }
         int n = 0;
         for (int i = 0; i < kStoryBytes; ++i) {
@@ -221,7 +226,7 @@ private:
             if (sent_[k].at == at) return sent_[k] = sent_.back(), sent_.pop_back();
     }
     bool joins_ = false;  // the host's story hasn't been taken yet
-    bool on_ = false;
+    bool on_ = false, undone_ = false;
     std::uint8_t base_[kStoryBytes] = {}, tried_[kStoryBytes] = {};
     bool told_[kStoryBytes] = {};
     std::vector<StoryEdit> sent_;
