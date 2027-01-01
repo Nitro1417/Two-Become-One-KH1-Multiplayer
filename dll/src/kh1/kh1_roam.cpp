@@ -5,10 +5,12 @@
 // How the game changes rooms, and what is still unproven in the running game: docs/KH1.md.
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
 #include "kh1.hpp"
+#include "kh1_tag.hpp"
 
 namespace kh1coop {
 namespace {
@@ -109,6 +111,29 @@ const char* GoTo(const Place& to) {
     return nullptr;
 }
 
+// The game pushes characters apart, 60 or more: only one of two players could stand on a save point, or in front of a chest.
+// Near something to examine the other player isn't solid for us, and after it not until the two stand clear of each other.
+constexpr float kExamineNear = 160, kBodies = 75;
+constexpr std::uint32_t kExamined = 4;  // the kind in kId
+bool g_soft = false;
+int(__fastcall* g_solid)(std::uintptr_t) = nullptr;
+int __fastcall HookSolid(std::uintptr_t actor) { return g_soft && actor == PartnerActor() ? 0 : g_solid(actor); }
+
+bool NearExamined(const Pose& mine) {
+    for (int i = 0; i < kActorCount; ++i) {
+        const std::uintptr_t a = Exe() + kActors + static_cast<std::uintptr_t>(i) * kActorSize;
+        if ((Read<std::uint32_t>(a + kStatus) & 3) != 1 || Read<std::uint32_t>(a + kId) >> 16 != kExamined) continue;
+        if (std::hypot(Read<float>(a + kPos) - mine.x, Read<float>(a + kPos + 8) - mine.z) < kExamineNear) return true;
+    }
+    return false;
+}
+
+void Soften(const Pose& mine) {
+    const std::uintptr_t them = PartnerActor();
+    g_soft = them && mine.field && !Now(kLoading) &&
+             (NearExamined(mine) || (g_soft && std::hypot(Read<float>(them + kPos) - mine.x, Read<float>(them + kPos + 8) - mine.z) < kBodies));
+}
+
 // Two players on one spot step apart (StepApart in kh1_proto.hpp): small steps, which the game's own walls still stop.
 void Step(const Pose* peer, const Pose& mine) {
     static StepApart step;
@@ -119,7 +144,7 @@ void Step(const Pose* peer, const Pose& mine) {
     const bool coming = peer->flags & kLoadingNow && peer->world == mine.world && peer->room == mine.room;
     if (!here && !coming) return step.Alone();
     float dx, dz;
-    if (!step.Frame(LinkHost() ? 1.0f : -1.0f, mine.x, mine.z, mine.yaw, here, peer->x, peer->z, &dx, &dz)) return;
+    if (!step.Frame(LinkHost() ? 1.0f : -1.0f, mine.x, mine.z, mine.yaw, here, peer->x, peer->z, &dx, &dz, NearExamined(mine) ? StepApart::kCloser : StepApart::kClear)) return;
     const auto sora = Read<std::uintptr_t>(Exe() + kSoraActor);
     Write<float>(sora + kPos, mine.x + dx);
     Write<float>(sora + kPos + 8, mine.z + dz);
@@ -139,12 +164,14 @@ bool F6Pressed() {
 }
 
 struct Message {
-    char title[kLine], line[2][kLine];
+    char title[kLine], who[kLine], line[2][kLine];
     std::uint32_t until;  // GetTickCount: no use after that; 0 = whenever they can see it
 };
 Message g_queue[4];
 int g_queued = 0;
 
+char g_heading[kLine] = {};    // in the slanted letters where a level-up's box says "LEVEL UP!"
+int g_theirCharacter = 0;
 std::uintptr_t g_ourBox = 0;  // the one that has our message, its "LEVEL UP!" see-through
 std::uint32_t g_alpha = 0, g_moves = 0;
 
@@ -182,7 +209,10 @@ void ShowNext(const Pose& mine, std::uint32_t nowMs) {
     const Message m = g_queue[0];
     std::memmove(g_queue, g_queue + 1, sizeof(g_queue) - sizeof(g_queue[0]));
     --g_queued;
-    GameText(m.title, title, kLine);
+    // A name goes in the slanted letters, and who that is stands where the game has "Sora". One they have no letter for: there, as it is.
+    const bool slanted = TagFont::Knows(m.title);
+    GameText(slanted ? m.who : m.title, title, kLine);
+    std::snprintf(g_heading, kLine, "%s", slanted ? m.title : "");
     for (int i = 0; i < 2; ++i) GameText(m.line[i], line[i], kLine);
     Call<ShowBoxFn>(kShowBox)(sora, line[0], line[1][0] ? line[1] : nullptr);
     for (int i = 0; i < kBoxCount; ++i) {
@@ -196,9 +226,8 @@ void ShowNext(const Pose& mine, std::uint32_t nowMs) {
     Log("message: the game took no box for: %s %s %s", m.title, m.line[0], m.line[1]);
 }
 
-const char* NameOf(const Pose& p) {
-    static constexpr const char* kNames[] = {"Sora", "Riku", "Kairi"};
-    return p.name[0] ? p.name : kNames[p.character];
+constexpr const char* kNames[] = {"Sora", "Riku", "Kairi"};
+const char* NameOf(const Pose& p) { return p.name[0] ? p.name : kNames[p.character];
 }
 
 }  // namespace
@@ -206,10 +235,21 @@ const char* NameOf(const Pose& p) {
 void Notice(const char* title, const char* line1, const char* line2, std::uint32_t until) {
     if (g_queued == 4) return;
     Message& m = g_queue[g_queued++];
+    const char* who = std::strcmp(title, PeerName()) == 0 ? kNames[g_theirCharacter] : "";
     std::snprintf(m.title, kLine, "%s", title);
+    std::snprintf(m.who, kLine, "%s", std::strcmp(title, who) ? who : "");
     std::snprintf(m.line[0], kLine, "%s", line1);
     std::snprintf(m.line[1], kLine, "%s", line2 ? line2 : "");
     m.until = until;
+}
+
+// Over the game's own box, in its dark corner (measured in the game: 33 to 225 of 1280 across, 33 to 63 of 710 down).
+void NoticeDraw() {
+    if (!g_ourBox || !g_heading[0] || Now(kMenuOpen) || Now(kLoading) || Now(kFadeLevel) < 0x80) return;
+    const auto state = Read<std::uint32_t>(g_ourBox);
+    if (state < kBoxOpen || state > kBoxGoing) return;
+    const float in = state > kBoxOpen ? 1.0f : (Read<std::int32_t>(g_ourBox + kBoxAge) + kLongerFrames - 2) / 8.0f;
+    PictureTitle(g_heading, 15.5f, 80, 30.3f, 11, (std::min)(in, 1.0f) * Read<float>(g_ourBox + kBoxFade), 0x805A70FF, 0x80C0D4FF);
 }
 
 // "joined" and "left" undo each other while the first hasn't been shown.
@@ -233,6 +273,7 @@ void RoamInit(bool solo) {
     g_solo = solo;
     if (!Hook(kLoadEnd, reinterpret_cast<void*>(&HookLoadEnd), reinterpret_cast<void**>(&g_loadEnd)))
         Log("load: OFF: the games don't wait for each other");
+    Hook(kIsSolid, reinterpret_cast<void*>(&HookSolid), reinterpret_cast<void**>(&g_solid));
     Log("roam: F6 goes to %s", solo ? "the room you were in before (SOLO_TEST)" : "the other player's room");
 }
 
@@ -262,6 +303,7 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
     static char name[21] = {};
     static std::uint32_t offerAt = 0;
     if (peer) {
+        g_theirCharacter = peer->character < 3 ? peer->character : 0;
         std::memcpy(name, NameOf(*peer), std::strlen(NameOf(*peer)) + 1);
         if (!joined && peer->field) joined = true, CameOrWent(name, true);
         const bool event = peer->flags & kAtEvent;
@@ -280,6 +322,7 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
         joined = atEvent = offer = false;
     }
 
+    Soften(mine);
     Step(peer, mine);
     Place to;
     if (peer) to = {peer->world, peer->room, peer->entrance, (peer->flags & kInRoom) != 0};

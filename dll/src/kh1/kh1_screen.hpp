@@ -11,9 +11,21 @@ struct Screen {
     enum Kind { kNone, kWait, kAsk } kind = kNone;
     int selected = 0;  // kAsk: which of the two
     bool low = false;  // near the bottom, clear of a menu in the middle
+    bool onMap = false;  // low: above the world map's bar of buttons
+    bool paused = false;  // over a PAUSE
     wchar_t title[80] = {}, line[80] = {}, items[2][40] = {};
 };
 
+// Where its lines go in the game's own picture, which is 512 by 448 to it whatever the window.
+struct ScreenLines { int title, dots, line, items[2]; };
+inline ScreenLines WaitLines(int top) { return {top, top + 15, top + 46, {}}; }
+inline ScreenLines LinesOf(const Screen& s) {
+    if (s.kind == Screen::kAsk && s.paused) return {106, 0, 138, {216, 242}};  // the word PAUSE is between them
+    if (s.kind == Screen::kAsk) return {130, 0, 162, {204, 230}};
+    return WaitLines(s.low ? s.onMap ? 262 : 340 : 180);
+}
+
+void ScreenDrawLines(const Screen& s, const ScreenLines& at);  // only while the game draws: into its picture
 void ScreenInit();
 void ScreenShow(const Screen& s);  // every frame, from the game's thread
 

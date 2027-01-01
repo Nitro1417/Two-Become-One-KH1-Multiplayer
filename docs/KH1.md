@@ -42,7 +42,9 @@ checks the first bytes of every game function it uses; on any other version it d
   that still runs. The mod gives the same answer while the other game loads the same room and isn't ready: 5 s at most,
   and not for a player who is silent for 2 s. Neither game leads; the states travel in every pose packet.
 - **Messages:** the level-up box (exe+0x272540) with text of ours. One at a time, after the game's own, for 4 s. Its "LEVEL
-  UP!" is a picture of its own (`level_up_s`), see-through while the message is ours. A refused F6 is dropped after 3 s.
+  UP!" is a picture of its own (`level_up_s`), see-through while the message is ours: the username stands there in slanted letters
+  (`NoticeDraw`, `TagFont`), and the character's name on the right, where the game has "Sora". A name with a letter we don't draw stands on the right as it is.
+  A refused F6 is dropped after 3 s. Changed gear of Donald or Goofy gives no message (the user's wish, 2026-12-31).
 - In the solo test F6 goes back to the room you were in before.
 
 ## Keeping KH2 as it is
@@ -130,6 +132,28 @@ Both players need the same difficulty and weapon mods once enemies are shared.
   on the screen (background tests don't show it), two PCs.
 - Test: `kh1_friend <port> <code> <file>` stands in for the friend against a real game; `kh1_screen_test` draws the panels.
 
+## Our messages in the game's picture (built and played 2026-12-31)
+
+`kh1_screen.cpp`, as the KH2 mod's screen_text.cpp, so they show in a real Fullscreen game too.
+
+- exe+0xFBBC0 hands a finished picture over, in play, on the title and in PAUSE's own loop: our lines are drawn right before it, above
+  the fade to black. exe+0x2CFBF0 draws a text by itself (how, colour A B G R, x, y, letters, size; 512 wide, x 256 is the middle).
+  exe+0x17BFE0 darkens the whole picture by 0x4DC718; we lend it for what is behind our lines.
+- Only once the letters are loaded (0x2E16BE0). Until then, or if the game doesn't draw, the old panel window says it.
+- The game's signs, looked at one by one: 0x5F ! ? & % + - x / * . , (middle dot) : ; ... - (long -) ~ ' " (low ") ( ) [ ] < > (stars, arrows).
+- Seen: Connection lost, Waiting on ... to load in (the friend's game slowed down), the title. Not tried: real Fullscreen itself,
+  "Your story is further", the Game Over lines in the new look.
+
+## What a late joiner missed (built and played 2026-12-31)
+
+`kh1_late.hpp` (the table: about 150 gifts of scenes, bosses, clams, books, postcards, each with the story mark that proves it) and
+`DropsLate` in `kh1_drops.cpp`, as the KH2 mod's late_rewards.cpp. When a story comes over that is further than ours, what it gave
+on the way is owed: paid in the field, unless the player has it or it is on its way by itself. Things handed over are taken as well.
+
+- Played: the host's story moved on by seven marks, the friend got 10 things and lost 2 stones at the next load; nothing twice later.
+- Not covered: things on the floor from Trinity Marks, potions from talks, Pooh's pages, the raft's parts, the journal, the owl's
+  presents, a few clams without a mark of their own.
+
 ## The title screen (built and played 2026-12-31)
 
 `kh1_title.cpp`, as in the KH2 mod: NEW GAME / LOAD / LOAD (CO-OP) / BACK.
@@ -139,14 +163,20 @@ Both players need the same difficulty and weapon mods once enemies are shared.
 - **LOAD** = the player's Steam save, co-op off: nothing sent or heard, Enemy HP x1, no ninth settings row, the Steam save can be
   written again. The other player's story, EXP and gifts still on their way are thrown away, or they would end up in that save.
 - **LOAD (CO-OP)** = the same press for the game's code, with the co-op container in place (`SaveUse`).
-- **NEW GAME** asks Single Player / Co-op in our panel. Co-op: after the game's own Yes each waits until the other said Yes too
-  (`StartTogether`, "1/2"). Circle: back. Triangle: start alone. The friend takes the host's difficulty, with or without the
-  ability Proud gives (0x40). Somebody who plays already isn't waited for.
+- **NEW GAME** asks Single Player / Co-op and waits for the other player **inside the game's own NEW GAME window** (asked for
+  2026-12-31). The window (exe+0x30B9F0) goes by a step number (0x2E9C1C8; the one before it at 0x2E9C1CC): 1 difficulty, 2 camera,
+  3 vibration, 6 "Proceed?", 7 Yes, 0 back; 4 and 5 have no page. Our question is the vibration's page (exe+0x30B220) with other words
+  (`TitleText`) and wider buttons, before step 1; the player's vibration setting is put back. After Yes we hold the window at a step
+  with no page and draw its frame and our lines (`DrawWait`) until the other said Yes too (`StartTogether`, "1/2", "2/2"). Circle:
+  one page back. Triangle: start alone. The friend takes the host's difficulty before step 7, which gives what Proud gives.
+  Somebody who plays already isn't waited for. Who has started goes on saying "ready" until the game runs, or the other waits again.
+- **Never hook exe+0x30B740** (the difficulty page): the Critical mode mod checks its code and stays off if it is changed (its
+  Difficulty.log says so). "Back" from there is seen in the window instead (step 0 after step 1).
 - The row's picture is drawn by us (`kh1_label.hpp`, five languages) and goes to the card instead of `??_title_img140.dds` (the
   THEATER label) in exe+0xF9DB0. No file of the game is changed or shipped.
 - Tests: `kh1_title_test` (the rule with lost packets, the pictures; a folder as argument writes them there), `kh1_drops_game`
   (the game's own title code). Seen in two real games: the row's picture, both starting together (0.03 s apart, "1/2" and
-  "2/2"), the friend getting the host's difficulty. Our panel is a window of its own, which background photos don't show.
+  "2/2"), the friend getting the host's difficulty, going back from the wait and from the difficulty.
 - The Critical mode mod keeps Critical as Proud (2) plus a state of its own: the friend gets Proud from the host's Critical, and
   has to pick Critical themselves.
 
@@ -189,6 +219,9 @@ back with a note. If the other one plays on, or is gone for 2 s, each picks alon
   trinities and magic (exe+0x2DEAF60, 0x400), each room's version (exe+0x2DEB3CC, 0xEC). The host's is sent when it changes and every
   2 s. The friend's own changes go to the host, which takes a byte if it is still as the friend knew it; how far a world is
   only goes up. Written at the start of a load, or with the other player in another room and no scene running.
+- **Right before a scene is joined** it is written too: a door talked about by one player alone opened for them the next time, while
+  the other, brought into the "same" scene, got the talk. So at a scene's start the story from just before it goes out first
+  (`StoryCalm`), and the friend's changes don't wait for the answer to earlier ones. Played both ways 2026-12-31.
 - **A save that is further** than the host's is not touched: "Your story is further", Play their story or Title Screen.
 - Level, items, munny and equipment aren't in it. What a scene gives: "What the rooms' scripts give" below.
 - Seen in two real games on one PC: opening and its skip, walking into a scene, both final-room scenes, the shared story in both
@@ -269,7 +302,7 @@ back with a note. If the other one plays on, or is gone for 2 s, each picks alon
     positions 2 to 40 units off at about 0.1 s delay. Ursula and Opposite Armor: only the sync, not the end. Not seen: Jafar and the
     genie, Sephiroth, Ice Titan, Kurt Zisa, Clayton, Ansem. Forced jumps to Sephiroth and twice to Genie Jafar crash also with one
     game alone; reach them by playing.
-  - *Test switch:* `KH1COOP_TEST_HITS` = a file with "<id in hex> <damage>"; while it is there the game that runs that enemy hits him.
+  - *Test switch:* `KH1COOP_TEST_HITS` = a file with "<id in hex> <damage>"; while it is there the game that runs that enemy hits him. `KH1COOP_TEST_MOVE` = a file with "<id in hex> <which script> <1 = at us, 2 = at them>": he does that move once.
     Versions from 15 on have most bosses standing ready without the story.
   - Flashes and shock waves of a boss's attacks show in the other game if a script of his makes them (`kh1_cast.cpp`). His orbs and munny come out there only.
 - **Spells, and what enemies throw** (`kh1_cast.cpp`, played between two real games on one PC 2026-12-31). A copy only mirrors motions, so
@@ -285,6 +318,9 @@ back with a note. If the other one plays on, or is gone for 2 s, each picks alon
   - Not told: a script given something outside the enemy's own file (the log says "not told"; none seen so far).
 - **Special attacks** (`kh1_limit.cpp`): their effects come out of the packs of `xl_limit.dat`. The caster's game names every such effect that
   is there; the other one makes the same, moves them along, and removes what is no longer named (`kEffectGone`).
+  - *Ragnarok* (played 2026-12-31, both ways): only offered while the enemy is at least 160 above the player (exe+0x28D176). Combo, sphere and the
+    shots of "Impact" are seen by both; the friend's shots cost an ordinary enemy their HP once each. Riku in Hollow Bastion loses nothing to
+    the shots, also when the host fires them: that is the game.
 - **Summons** (`kh1_summon.cpp`, all six played between two real games on one PC 2026-12-31). The creature belongs to the game of its caller:
   it fights there, its hits count as the caller's. The other game loads the same two bundles (`xs_<name>.dat`, `.dbt`) and shows it without an AI.
   - *Which motions:* a creature changes its motion sets while it is out, so its own game says which of the four it goes by.
@@ -297,6 +333,48 @@ back with a note. If the other one plays on, or is gone for 2 s, each picks alon
   one session crashes the game, also with all of the mod's hooks but the save ones switched off.
 - Not seen: two PCs. `KH1COOP_FIGHT_LOG` logs every enemy, hit and EXP.
 - Testing by writing HP into the game: a value over 0 gets a knocked-out player up. Twice it looked like a bug of ours.
+
+### Grabs (`kh1_grab.cpp`, 2026-12-31)
+
+The engine has no grab. An enemy's attack script *lends* its victim a set of motions out of the enemy's own file (command 113,
+exe+0x2BA8C0: the set is found by the victim's character number), plays the first of them (motion 0xC8) and the game gives the
+victim's own set back at the first motion the lent one hasn't got. Our figure of the other player has number 200, for which the
+table has nothing (it read far behind its end): it now counts as Sora there. Users: ex_2040 (Bouncywild), ex_2450, he_3010 (Ice
+Titan), ex_1630 (Ansem), ex_2420 (Neoshadow).
+
+- The copy's script runs in both games, so mostly each plays the grab by itself. A main script (Neoshadow) runs only where the
+  enemy is run: that game sends `kGrabbed`, and the other puts its own Sora into it if nothing did within 250 ms.
+- `Pose::lender` names the enemy whose set a player wears, so the other game's figure plays the same motion from the same set.
+
+### Whom enemies go for (`kh1_prey.cpp`, 2026-12-31)
+
+Most ask the game (exe+0x2B8250), which counts the figure. About 60 scripts ask for "party member 0" instead (command 4,
+exe+0x2B9ED0), so only the player whose game runs them was ever attacked. Each enemy now picks one of the two for 8 s: the
+nearer, one time in four the other. The pick goes along with its attacks (`Told::atYou`).
+
+### Matches in the arena (Olympus cups, 2026-12-31)
+
+To the game a match is one long scene (0x18 in the bits at exe+0x23AB2D0, without the "controls taken" bit): `InMatch()`. Each
+round is a program of the room (1, 2, 3...), between two rounds runs program 20, which loads the next round's enemies (records
+have a group, +0x58; exe+0x287DE0 loads one) and starts it. 99 and 98 are a defeat and the way out.
+
+- Both games play the programs by themselves; at the end of 20 and before the controls come back they wait for each other.
+- **Donald and Goofy** are moved by the scene itself in both games while one runs. As copies they never did their win poses, for
+  whose end the scene waits: it stood for 60 s.
+- **Both down** ends in the defeat in both games: straight to the function Sora's death leads to (exe+0x1C43D0), as no last hit is
+  felt there. One lost game takes the other along.
+- **Coming to a match that goes on** (F6): the first round starts by itself, its enemies gone; `CatchUp` loads the group of the
+  round they are in and starts that. If they are between two rounds, it goes to that scene.
+- If ours is through with a round and theirs isn't, it waits at the end of 20.
+- **A whole cup** (entrance 5) was played to its end 2026-12-31: eight rounds, the talk, Hercules, the scene after it with Riku in it, its prize in both bags.
+- **The final against Hercules** is Sora's alone: after the talk the game takes Donald and Goofy out by loading the room anew. All enemies are gone at once
+  then, and a copy spawned in that moment reads files that are being thrown away (a crash, 2026-12-31): nothing of ours is spawned from the moment another
+  room is asked for (`RoomCloses`).
+- **His barrels:** he can only be hurt after a thrown one has hit him. They have no drops, so breaking one wasn't told: `HookGone`, `kEmpty`. A barrel's
+  hit counts for whoever threw it, also when the other game runs him (`IsBarrel` in `kh1_fight.cpp`). A barrel (Y lifts, A throws) leaves him 1 HP
+  at least: the last hit is a weapon's. They all come back when none is left. Carried barrels are each player's own picture.
+- **The gauges** fade out for the win poses (kGaugeLight, kGaugeFade) and so does the other player's (`Fade` in `kh1_gauge.cpp`). It looks at an image of
+  their character (`PartnerImage`), as that one is away during scenes.
 
 ## Drops and chests (step 5, 2026-12-30; played between two real games on one PC 2026-12-31)
 
@@ -315,7 +393,7 @@ back with a note. If the other one plays on, or is gone for 2 s, each picks alon
   the game breaks one call exe+0x2ABBB0; there we roll its row of the table, put it out and send it with the thing's number
   (`kBroken`). The other game puts out the same and takes its own away without a blast; one carried by its player stays and
   is empty. Both within 3 s: the host's drop counts, the friend's orbs on the floor are renamed to it (`BrokenThings`).
-  Played: pots in Agrabah have the same number in both and go in both; what was in them went to both. Barrels: not yet.
+  Played: pots in Agrabah have the same number in both and go in both; what was in them went to both. Barrels: in the arena (above).
 - **Things that hand over an item** when hit or when Sora comes near (exe+0x2C1110, 0x2C11A0) give it once as well: the other
   game's one fades or is taken too, and both get the item.
 - **What a room's script puts on the floor** (command 0x22A, exe+0x1B1000: 650 places in 29 rooms, Trinity marks, Atlantica's
@@ -373,7 +451,7 @@ Not yet played: a gift while they are in a menu, a full bag, a boss's orbs, Trin
 - **No logos** (`SkipLogos` in `kh1_title.cpp`): the title's steps 4 to 0x11 load and show three pictures, 300 frames each. All
   steps still run, with one frame for each picture; the last one waits until no look at the saves is under way (0x2EE8F50 = 0).
   The menu's opening (0x1A) is cut short once, the way a press does it. Only when the game starts, and only started for co-op.
-- The link's version is 14: both players need the same build.
+- The link's version is 15: both players need the same build.
 
 ## Worlds that change Sora (played between two real games on one PC, 2026-12-31)
 
@@ -400,20 +478,66 @@ Not yet played: a gift while they are in a menu, a full bag, a boss's orbs, Trin
 - **The other player's own Keyblade** (`kh1_blade.cpp`): Sora has 22, each a file (`xw_ex_5010.wpn` and on; names at exe+0x2D22D40+0x94F8, 0x58 apart). What he
   wears is the item in kCharacters+0x36; the item's record (+6) has the Keyblade's number, which is sent. Its mesh is loaded into our memory in every room and
   hung on the shown player. The game's step for a weapon's HD textures (exe+0x287360) only knows its own three places and crashes for any other: `HookTextures`.
-  Riku has Soul Eater whatever he wears.
+  Riku's own sword stands for the Kingdom Key (and for the first five: the dream's and the wooden sword). From number 6 on (`kFirstKeyblade`) the Keyblade is in
+  his hand and his sword's joints (187 to 201) are shrunk to nothing; while the file is on its way he has his own.
 - **Donald and Goofy have one set of gear and abilities** (`kh1_gear.hpp` the rules, `kh1_gear.cpp` the game; world guests too). The host's counts at first; then
-  whatever either player changes in their menu goes to both when it closes, with a notice. Two menus at once: only the pieces somebody changed are taken over.
+  whatever either player changes in their menu goes to both when it closes. Two menus at once: only the pieces somebody changed are taken over.
   - Only what is worn is shared. The game counts worn pieces in the bag too, and shows max(0, bag - worn) as free (exe+0x2E8770): nothing is lost or doubled.
   - exe+0x286720 (item, done) puts a weapon in somebody's hand, as the menu does; exe+0x2A5AE0 (actor) works the numbers out anew.
   - Their item slots stay each save's own. How abilities are ordered too.
   - Tests: `kh1_gear_test` (3000 runs with lost packets and menus at any time). In the game: staff and accessory by the real menus, 80 swaps in a row.
     Not played: abilities through the menu (only the rules are tested), a guest's gear.
 
+## Being seen and heard (built 2026-12-31; seen in the game only where it says so)
+
+Each has a setting in `kh1coop.ini`; 0 turns it off.
+
+- **Beside Sora in story scenes** (`kh1_twin.hpp` where, `TwinFrame` in `kh1_partner.cpp`; `CUTSCENE_TWIN`): in a scene both see, Sora
+  is drawn a second time with Riku's or Kairi's body, a step beside him. The place is chosen when a shot puts Sora somewhere and kept
+  until the next. Not in a scene that has a Riku or Kairi of its own. Seen in both games 2026-12-31 (the beach behind the last door).
+- **IN MENU** (`kh1_tag.cpp`): a sign in the manner of the game's LOCK ON! (`TagSign`) over a player whose main menu is open, placed with the picture's camera (exe+0x299BB70, 0x299BBB0; kDraw's own matrix is
+  the shadow's half of the time). Drawn with the routine that darkens the picture (exe+0x17BFE0),
+  strip by strip. Seen in the game 2026-12-31. Heights count downwards, in the world and in the picture; the letters have a grid of their own (`LettersX`,
+  `LettersY`), and the fill routine (exe+0x17A640) counts in 1/16 of real pixels.
+- **In the main menu and on the Status screen** (`kh1_menu.cpp`; `MENU_FRIEND`): while one of the menu's functions runs, the party's list is one
+  longer, by a character with the other player's sheet. Box, figure and Status page seen in the game 2026-12-31. Nothing of it stays when the function is done.
+- **Shouts** (`kh1_voice.cpp`, `kh1_voice.hpp`; `BATTLE_VOICE`): the game asks exe+0x290080 for a line by number, only for our own Sora. The number goes with
+  the pose and is said for the other player here. Riku has 20 lines in `xa_ex_1560.mdls` (0-10 attacks, 11-14 hurt, 15-19 talk). Kairi has none anywhere.
+  Both directions asked for and said in the game 2026-12-31 (by the log: nobody has listened yet).
+- **Sound** (`kh1_sound.cpp`; `SOUND_GUARD`): KH2's sound_guard; KH1 has the same engine (pointer at exe+0x2F11930).
+
+- **Save points** (`HookSolid`, `NearExamined` in `kh1_roam.cpp`): the "Save" prompt reaches about 50 units, and two players push each other 60 to 90 apart,
+  so only one could ever save. The other player isn't solid within 160 of something that can be examined.
+- **Each kind of message has a tag of its own**, all listed in `kh1_proto.hpp`, checked by the compiler (`TagsDiffer`). Two features once shared one: flights
+  never heard of each other, and the story stopped going over.
+
+## Gummi flights (`kh1_gummi.cpp`, played between two real games on one PC 2026-12-31)
+
+Mode 7 is the world map and the flight; mode 8 and 9 the garage. Its screens are small tasks. The flight's (exe+0x23FA30) loads the
+course and waits for that load by asking exe+0x20ECF0: there we hold it until the other player has the same course loaded. Somebody
+still on the world map gets 10 s to come along, and a line there says where the other one is off to.
+
+- The ship itself only moves in x and y (exe+0x26ABB80); the course goes past it, `along` says how far. So their ship is drawn at
+  their place on the course as seen from ours: a point of the path (exe+0x247570) through the course's matrix.
+- exe+0x235CA0 draws the ship out of the list of blocks (exe+0x268C780) and the matrix (exe+0x26A8710), at once. It is called a second
+  time with theirs in both places. Not if the frame's room for drawing might not do (`RoomFor`), or if a block isn't in our game.
+- The design goes over in parts of 64 blocks (`ShipPacket`), again every 3 s.
+- **Enemies:** a course numbers everything on it, the same in both games. exe+0x246360 (number, matrix, kind of shot) is the game's routine for a hit: damage,
+  score, prize. Our hits go over in `FirePacket` (the last 16, repeated) and run through it there, if that enemy is there too. So a kill counts for both, and
+  each game rolls its own prize, as in KH2.
+- **Their shots** are effects only (`ShowShots`, up to 24 at a time): nothing is hit twice.
+- **PAUSE** in a flight is a menu of its own (Continue, Select World; kind 7 at exe+0x232DFA4, its step at 0x232DFB8), not the rooms'. While both fly the same
+  course it opens and closes for both: where ours differs from what is shared, `FlightPause` presses Start.
+- **Their ship's HP** is a bar with their name at the bottom left (`GummiDraw`): exe+0x26A995C of 0x26A9B60, sent with each `FlightPacket`.
+- Each player's own: the ship's HP, being shot down, the way out (Select World: the other one flies on). Setting: `GUMMI_TOGETHER`.
+- Seen: taking off together, both ships, kills and score the same, their shots, the pause both ways, the HP bar, one leaving, arriving together.
+  Not seen: two different ship designs, a mission (Y on the map).
+
 ## Known limits
 
 - **The friend is Riku or Kairi on their own screen** (`OwnFrame`, `HookDraw` in `kh1_partner.cpp`): the game plays with Sora, and as he is drawn
   (exe+0x1D4070) his joints are carried over to the other body. Kairi's Keyblade is Sora drawn a second time with only the
-  weapon's joints (280 to 292) at her hand. In story scenes he is Sora, as only he moves his face; at chests and in talks not. In Atlantica
+  weapon's joints (280 to 292) at her hand. In story scenes the one who acts is Sora, as only he moves his face, and Riku or Kairi stands beside him ("Being seen"); at chests and in talks not. In Atlantica
   both have a mer-form (next section). The big gauge has their face too. The main menu shows Riku or Kairi
   as well, with their name in place of "Sora" (`OwnName` in `kh1_target.cpp`, `HookText` in `kh1_config.cpp`).
 - Neither blinks or moves the mouth; their hair doesn't swing by itself.

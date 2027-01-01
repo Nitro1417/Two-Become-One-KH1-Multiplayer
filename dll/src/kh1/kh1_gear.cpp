@@ -15,7 +15,7 @@ constexpr std::uint32_t kEveryMs = 500, kSettledMs = 300, kSilentMs = 5000, kWea
 
 GearShare g_share;
 std::uint32_t g_heardMs = 0, g_saidMs = 0, g_freeSince = 0, g_weaponMs = 0;
-bool g_menuDone = false, g_first = true;
+bool g_menuDone = false;
 volatile bool g_wearing = false;  // the game is loading a weapon for one of them: one at a time
 std::uint8_t g_toWear[kKits] = {};
 
@@ -65,11 +65,7 @@ void PutOn(const Kits& now, const Kits& want) {
         }
         if (actor) Call<void(__fastcall*)(std::uintptr_t)>(kRefreshNumbers)(actor);
         Log("gear: %d wears what the other player gave them: weapon %u, %u %u %u", k + 1, want[k].weapon, want[k].worn[0], want[k].worn[1], want[k].worn[2]);
-        if (g_first || k > 1) continue;
-        const bool gear = now[k].weapon != want[k].weapon || std::memcmp(now[k].worn, want[k].worn, sizeof(now[k].worn));
-        Notice(PeerName(), k ? "changed Goofy's" : "changed Donald's", gear ? "equipment" : "abilities");
     }
-    g_first = false;
 }
 
 // The weapon in their hand, the way the game's own menu changes it when it closes.
@@ -111,7 +107,6 @@ void GearFrame(const Pose& mine, std::uint32_t nowMs) {
         const Kits now = Worn();
         Kits want;
         if (!g_wearing && g_share.Step(LinkHost(), now, g_menuDone, KindOf, &want)) PutOn(now, want);
-        else if (g_share.Has()) g_first = false;
         g_menuDone = false;
         WearNext(nowMs);
     }

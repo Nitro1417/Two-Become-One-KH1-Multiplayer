@@ -1,5 +1,5 @@
-// The other player's face and HP beside Donald's and Goofy's. The game has a fifth gauge it hardly uses: while their character
-// stands in the room, that one is a copy of a party gauge that is about them. The game draws it like the others.
+// The other player's face and HP beside Donald's and Goofy's. The game has a fifth gauge it hardly uses: while they
+// are in the room, that one is a copy of a party gauge that is about them. The game draws it like the others.
 #include <windows.h>
 
 #include <cstring>
@@ -54,6 +54,15 @@ void Borrow(std::uintptr_t them) {
     g_up = true;
 }
 
+// The game fades its own gauges out and in (win poses between two rounds): ours along with them.
+void Fade() {
+    const std::uintptr_t ours = Gauge(kOurs), like = Gauge(Read<std::uint32_t>(Exe() + kGaugeOn + 4 * kLike) ? kLike : 0);
+    const float light = Read<float>(like + kGaugeLight), fade = Read<float>(like + kGaugeFade);
+    if (light >= 1 && !fade && Read<float>(ours + kGaugeFade) > 0) return;  // it has just come and fades in by itself
+    Write<float>(ours + kGaugeLight, light);
+    Write<float>(ours + kGaugeFade, fade);
+}
+
 }  // namespace
 
 void GaugeInit() {
@@ -64,10 +73,11 @@ void GaugeInit() {
 
 bool GaugeAlarm() { return g_up && Read<std::int32_t>(Gauge(kOurs) + kGaugeAlarm) != 0; }
 
-void GaugeFrame() {
+void GaugeFrame(const Pose& mine) {
     if (!g_on) return;
-    const std::uintptr_t them = PartnerActor();
+    const std::uintptr_t them = PartnerImage(mine);
     if (g_up && (!them || Read<std::uintptr_t>(Gauge(kOurs) + kGaugeActor) != them || !Read<std::uint32_t>(Exe() + kGaugeOn + 4 * kOurs))) GiveBack();
+    if (g_up) Fade();
     if (!them || g_up || !LinkNewest()) return;
     if (!Read<std::uint32_t>(Exe() + kGaugeOn) || Read<std::uint32_t>(Exe() + kGaugeOn + 4 * kOurs)) return;  // no gauges now, or taken
     Borrow(them);

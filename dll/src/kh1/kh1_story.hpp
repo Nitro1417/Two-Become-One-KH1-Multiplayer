@@ -2,6 +2,7 @@
 // Story scenes and story progress for two games: the rules. Pure logic, no game reads: tests/kh1_story_test.cpp.
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace kh1coop {
@@ -31,16 +32,22 @@ public:
     void Started(int number, bool forThem, std::uint8_t theirCount) {
         if (forThem) seen_ = theirCount, have_ = true;
         else ++count;
-        last_ = number;
+        last_ = number, before_ = 0;
         frames_ = 0;
         places = 0;
         waiting_ = false;
     }
-    // Asked each frame at a waiting place: true = wait for them to come to it too.
-    bool Holds(int mine, bool together, int theirs, std::uint8_t theirPlaces, std::uint32_t nowMs) {
+    // One scene ends in another: its places count anew, or two games that came to it by different ways never agree again.
+    void Follows(int number) {
+        if (number != last_) before_ = last_, places = 0, waiting_ = false;
+        last_ = number;
+    }
+    // Asked each frame at a waiting place: true = wait for them to come to it too. `behindIsBefore`: also while they are still in
+    // the scene ours came from (the arena: their round goes on).
+    bool Holds(int mine, bool together, int theirs, std::uint8_t theirPlaces, std::uint32_t nowMs, bool behindIsBefore = false) {
         if (!waiting_) waiting_ = true, since_ = nowMs, ++places;
         heldMs_ = nowMs - since_;
-        return waiting_ = together && theirs == mine && theirPlaces < places && heldMs_ < kLongestMs;
+        return waiting_ = together && (theirs == mine ? theirPlaces < places : behindIsBefore && theirs && theirs == before_) && heldMs_ < kLongestMs;
     }
     std::uint32_t HeldMs() const { return waiting_ ? heldMs_ : 0; }
     std::uint32_t LastHeldMs() const { return heldMs_; }
@@ -49,7 +56,7 @@ public:
 private:
     bool have_ = false, waiting_ = false;
     std::uint8_t seen_ = 0;
-    int frames_ = 0, last_ = 0;
+    int frames_ = 0, last_ = 0, before_ = 0;
     std::uint32_t since_ = 0, heldMs_ = 0;
 };
 
@@ -82,20 +89,47 @@ inline bool Ahead(const std::uint8_t* mine, const std::uint8_t* theirs) {
     return false;
 }
 
+// A scene looks at the story when it starts: whoever joins it needs the story as it was just before, or the same door opens in one
+// game and only gets talked about in the other. So at a scene's start the story from before it goes out first.
+class StoryCalm {
+public:
+    static constexpr std::uint32_t kStartMs = 600;  // longer than the other game waits before it joins
+    // The story to send now.
+    const std::uint8_t* Frame(const std::uint8_t* story, bool inScene, bool loads, std::uint32_t nowMs) {
+        if (inScene && !was_) since_ = nowMs, first_ = have_;
+        was_ = inScene;
+        if (!inScene) std::memcpy(calm_, story, kStoryBytes), have_ = true;
+        else if (loads || nowMs - since_ >= kStartMs) first_ = false;
+        return !inScene || first_ ? calm_ : story;
+    }
+    bool Calm() const { return !was_ || first_; }   // that story is from outside a scene
+    bool Starts() const { return was_ && first_; }  // ... from just before the one that has begun
+    void Forget() { have_ = was_ = first_ = false; }
+
+private:
+    bool have_ = false, was_ = false, first_ = false;
+    std::uint32_t since_ = 0;
+    std::uint8_t calm_[kStoryBytes] = {};
+};
+
 class StoryFriend {
 public:
     static constexpr int kMost = 240;  // edits in one packet
     bool On() const { return on_; }
     void Off() { on_ = false, sent_.clear(); }
     // From here on our story is the host's: what differs now is theirs to give.
-    void Begin(const std::uint8_t* story) { std::memcpy(base_, story, kStoryBytes), on_ = true, sent_.clear(), ++number_; }
+    void Begin(const std::uint8_t* story) { std::memcpy(base_, story, kStoryBytes), on_ = true, sent_.clear(), std::memset(told_, 0, sizeof(told_)), ++number_; }
 
-    // Our own changes the host doesn't have yet: one packet at a time, the same one until it is answered.
+    // Our own changes the host doesn't have yet, the same packet until it is answered or there are more.
     const std::vector<StoryEdit>& Edits(const std::uint8_t* story) {
-        if (on_ && sent_.empty()) {
-            for (int i = 0; i < kStoryBytes && sent_.size() < kMost; ++i)
-                if (story[i] != base_[i]) sent_.push_back({static_cast<std::uint16_t>(i), base_[i], story[i]});
-            if (!sent_.empty()) ++number_;
+        if (!on_) return sent_;
+        std::vector<StoryEdit> all;
+        for (int i = 0; i < kStoryBytes && all.size() < kMost; ++i)
+            if (story[i] != base_[i]) all.push_back({static_cast<std::uint16_t>(i), base_[i], story[i]});
+        const bool same = all.size() == sent_.size() && (all.empty() || !std::memcmp(all.data(), sent_.data(), all.size() * sizeof(StoryEdit)));
+        if (!same && !all.empty()) {
+            for (const StoryEdit& e : sent_) tried_[e.at] = e.is, told_[e.at] = true;  // the host may still take this one
+            sent_ = std::move(all), ++number_;
         }
         return sent_;
     }
@@ -104,8 +138,10 @@ public:
     // Puts the host's story into ours, except for changes of ours it has no answer to. Returns how many bytes changed.
     int Take(std::uint8_t* story, const std::uint8_t* host, std::uint32_t answered) {
         if (!on_) return 0;
+        for (int i = 0; i < kStoryBytes; ++i)  // it took what we had before our last change: that one is still to come
+            if (told_[i] && host[i] == tried_[i]) base_[i] = host[i], told_[i] = false, Unsend(i);
         if (!sent_.empty() && answered == number_) {
-            for (const StoryEdit& e : sent_) base_[e.at] = e.is;
+            for (const StoryEdit& e : sent_) base_[e.at] = e.is, told_[e.at] = false;
             sent_.clear();
         }
         int n = 0;
@@ -125,8 +161,13 @@ public:
     }
 
 private:
+    void Unsend(int at) {
+        for (std::size_t k = 0; k < sent_.size(); ++k)
+            if (sent_[k].at == at) return sent_[k] = sent_.back(), sent_.pop_back();
+    }
     bool on_ = false;
-    std::uint8_t base_[kStoryBytes] = {};
+    std::uint8_t base_[kStoryBytes] = {}, tried_[kStoryBytes] = {};
+    bool told_[kStoryBytes] = {};
     std::vector<StoryEdit> sent_;
     std::uint32_t number_ = 0;
 };

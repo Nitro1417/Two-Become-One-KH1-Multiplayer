@@ -67,6 +67,7 @@ void FightCopied() { ++g_copied; }
 void FightContinued() { ++g_continued; }
 void KeepSetting(const char* key, const char* value) { g_kept = std::string(key) + "=" + value; }
 bool FightTogether() { return g_together; }
+bool RoomCloses() { return false; }
 bool FightRuns() { return g_runs; }
 void FightTell(std::uint32_t kind, const void* data, int size) {
     std::array<std::uint8_t, 0x80> d {};
@@ -377,6 +378,26 @@ void Pots() {
     again.thing = 0, g_told.clear(), Sweep();
     DropsHeard(kBroken, &again), Frame();
     Expect(empty(), "nonsense is thrown away");
+
+    // A thing without drops (Hercules' barrels): it goes in both all the same, with nothing in it, and isn't told back.
+    const auto gone = [&] { reinterpret_cast<void (*)(std::uintptr_t)>(g_exe + kThingGone.at)(pot); };
+    anew(), whole(0x90001), gone();
+    Broken none {};
+    if (!g_told.empty()) std::memcpy(&none, g_told[0].second.data(), sizeof(none));
+    Expect(g_told.size() == 1 && none.how == kEmpty && none.thing == 0x90001 && Valid(none), "an empty one breaks: the other game hears of it", static_cast<double>(g_told.size()));
+    for (const bool touched : {true, false}) {
+        whole(0x90001);
+        if (!touched) At<std::uint32_t>(pot + kHeldBy) = 0;
+        DropsHeard(kBroken, &none), Frame();
+        Expect(g_gone == reinterpret_cast<void*>(pot) && g_puffs == 1 && empty() && g_told.empty(), touched ? "theirs breaks: ours goes" : "also one nobody has touched", g_puffs);
+    }
+    whole(0x90001), At<std::uint32_t>(pot + kCarried) = handleOf(reinterpret_cast<void*>(g_sora));
+    DropsHeard(kBroken, &none), Frame();
+    Expect(!g_gone, "in our hands it stays");
+    At<std::uint32_t>(pot + kCarried) = 0;
+    anew(), whole(0x50012), At<std::uint32_t>(pot + kHeldBy) = 0;
+    DropsHeard(kBroken, &b), Frame();
+    Expect(lies() && g_gone == reinterpret_cast<void*>(pot), "theirs breaks with a drop, ours untouched: it goes as well");
 }
 
 int g_faded = 0;
@@ -507,7 +528,33 @@ void kh1coop::LinkSend(const void* data, int len) {
 int g_mode = 0, g_overMenus = 0;
 void __fastcall OverWindow(int) { using namespace kh1coop::game; ++g_overMenus; At<int>(g_exe + kOverWindow) = 1; At<int>(g_exe + kOverAnswer) = At<int>(g_exe + kOverClosing) = 0; }
 int g_newWindows = 0, g_lists = 0, g_newGames = 0;
-void __fastcall NewWindow(int) { ++g_newWindows; At<int>(g_exe + kh1coop::game::kMenuWindow) = 1; At<int>(g_exe + kh1coop::game::kNewGameYes) = 0; }
+void __fastcall NewWindow(int) {
+    using namespace kh1coop::game;
+    ++g_newWindows;
+    At<int>(g_exe + kMenuWindow) = 1, At<int>(g_exe + kNewGameYes) = 0, At<int>(g_exe + kNewGameStep) = At<int>(g_exe + kNewGameBefore) = 1;
+}
+// NEW GAME's pages, as the game's own ones answer a press. The window itself is the game's code.
+std::uint8_t g_page[0x200];
+std::int32_t g_settings[0x20];
+int g_waitsDrawn = 0;
+std::uint32_t PagePress() { return At<std::uint32_t>(g_exe + kh1coop::game::kPressed); }
+void PageTo(int step) { using namespace kh1coop::game; At<int>(g_exe + kNewGameBefore) = At<int>(g_exe + kNewGameStep), At<int>(g_exe + kNewGameStep) = step; }
+std::uintptr_t __fastcall TwoPage(std::uintptr_t page) {
+    auto& picked = At<std::int16_t>(page + kh1coop::game::kPagePicked);
+    if (PagePress() & 0x50) picked ^= 16;
+    if (PagePress() & 0x4000) g_settings[kh1coop::game::kSetVibration / 4] = picked / 16, PageTo(6);
+    if (PagePress() & 0x2000) PageTo(2);
+    return 0;
+}
+std::uintptr_t __fastcall DifficultyPage(std::uintptr_t) { return PagePress() & 0x2000 ? PageTo(0), 0 : 0; }
+void Behind(std::uintptr_t at, void* with) {  // what comes after a function's first bytes
+    std::uint8_t jump[12] = {0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0};
+    std::memcpy(jump + 2, &with, 8);
+    DWORD old;
+    VirtualProtect(reinterpret_cast<void*>(g_exe + at), 12, PAGE_EXECUTE_READWRITE, &old);
+    std::memcpy(reinterpret_cast<void*>(g_exe + at), jump, 12);
+}
+void kh1coop::ScreenDrawLines(const Screen&, const ScreenLines&) { ++g_waitsDrawn; }
 void __fastcall LoadList(int) { ++g_lists; At<int>(g_exe + kh1coop::game::kMenuWindow) = 1; }
 void __fastcall NextMode(int mode) { g_newGames += mode == 4, g_mode = mode; }
 
@@ -528,21 +575,35 @@ void TitleMenu() {
     Patch(kCircleConfirms.at, {0x48, 0x83, 0xEC, 0x28, 0xE8, 0x47, 0x44, 0xE3, 0xFF, 0x66, 0x83, 0x78});
     instead(0xFA160, reinterpret_cast<void*>(+[](std::uintptr_t, std::uintptr_t tex) { Uploaded(tex); })), instead(0xFD820, reinterpret_cast<void*>(&Nothing));
     TitleInit();
+    Behind(kTwoPage.at + 10, reinterpret_cast<void*>(&TwoPage));
+    instead(kWidgetFree.at, reinterpret_cast<void*>(+[](std::uintptr_t) { return 1; }));
+    instead(0x2E2E60, reinterpret_cast<void*>(+[](std::uintptr_t) { At<int>(g_exe + kMenuWindow) = 0; }));  // it closes
+    for (const std::uintptr_t f : {0x2E5A00, 0x2E5A40}) instead(f, reinterpret_cast<void*>(+[]() -> std::uintptr_t { return 0; }));
+    for (const std::uintptr_t f : {0x2F1830, 0x2D9F30, 0x2D9EE0, 0x2FAF40, 0x2FAF70, 0x2F2BA0, 0x2F13E0}) instead(f, reinterpret_cast<void*>(&Nothing));
+    Behind(kMenuButton.at + 15, reinterpret_cast<void*>(&Nothing));
     static const auto padObject = [] { return reinterpret_cast<std::uintptr_t>(swapped); };
     instead(0x12AF20, reinterpret_cast<void*>(+[]() -> std::uintptr_t { return padObject(); }));
-    static std::int32_t settings[0x20];
+    std::int32_t* const settings = g_settings;
     At<std::uintptr_t>(g_exe + kSettings) = reinterpret_cast<std::uintptr_t>(settings);
     const auto i32 = [&](std::uintptr_t at) -> std::int32_t& { return At<std::int32_t>(g_exe + at); };
     i32(0x2340744) = 0, i32(0x2EE8F44) = 1, i32(kTitleFade) = 0x80, i32(kAppMode) = kModeTitle, i32(kMenuWindow) = 0, i32(kTheater) = 0;
+    using PageFn = std::uintptr_t (*)(std::uintptr_t);
     const auto step = [&](std::uint32_t press) {
         At<std::uint32_t>(g_exe + kPressed) = press;
+        if (i32(kMenuWindow) && i32(kTitleState) == kTitleNewGame) {
+            const auto page = reinterpret_cast<std::uintptr_t>(g_page);
+            const int at = i32(kNewGameStep);
+            if (at == 1) DifficultyPage(page);
+            if (at == 3) reinterpret_cast<PageFn>(g_exe + kTwoPage.at)(page);
+            reinterpret_cast<PageFn>(g_exe + kNewGameWindow.at)(0x1000);
+        }
         reinterpret_cast<std::int64_t (*)(std::uintptr_t)>(g_exe + kTitleStep.at)(0);
     };
     const auto menu = [&](int row) {
         for (const auto at : {kTitleRow, kTitleState, kTitleIdle}) i32(at) = at == kTitleRow ? row : at == kTitleState ? kTitleMenu : kTitleIdleFrom;
         i32(kMenuWindow) = 0, g_newWindows = g_lists = g_newGames = 0, step(0);
     };
-    const auto says = [&] { Screen s; return TitleScreen(&s) ? std::wstring(s.title) + L"|" + s.line : std::wstring(); };
+    const auto says = [&] { Screen s; return TitleScreen(&s) || TitleWaits(&s) ? std::wstring(s.title) + L"|" + s.line : std::wstring(); };
     const std::uint32_t cross = 0x4000, circle = 0x2000, triangle = 0x1000, up = 0x10, down = 0x40;
 
     // From the first picture to the menu; the pictures' files take three frames each, the look at the saves twenty.
@@ -601,24 +662,36 @@ void TitleMenu() {
     g_saves = true, step(circle), step(0);
     Expect(says().empty(), "and goes away");
 
-    menu(0), step(cross);
-    Expect(i32(kTitleState) == kTitleMenu && says() == L"New Game|Select play style.", "NEW GAME asks first");
-    i32(kTitleIdle) = 2;
+    const auto word = [&](int id) { const auto* t = TitleText(id); return t ? t[0] : 0; };
+    const auto open = [&] { menu(0), step(cross), step(0), step(0), step(0); };
+    open();
+    Expect(g_newWindows == 1 && i32(kNewGameStep) == 3 && word(kOnWord) == 0x2B + 'S' - 'A' && word(kOffWord) == 0x2B + 'C' - 'A', "NEW GAME asks first, in the game's own window", i32(kNewGameStep));
+    Expect(!word(kNewGameWord), "other words stay", word(kNewGameWord));
     for (int i = 0; i < 10; ++i) step(0);
-    Expect(i32(kTitleState) == kTitleMenu && !says().empty(), "no opening movie meanwhile", i32(kTitleState));
-    step(down);
-    Expect(i32(kTitleRow) == 0, "the rows behind stay", i32(kTitleRow));
-    step(up), step(cross);
-    Expect(!CoopOn() && i32(kTitleState) == 0x23 && says().empty(), "Single Player: the game's own", i32(kTitleState));
-    step(0), i32(kNewGameYes) = 1, i32(kMenuWindow) = 0, step(0);
-    Expect(g_newWindows == 1 && g_newGames == 1, "which starts at its Yes", g_newGames);
+    Expect(i32(kNewGameStep) == 3 && i32(kTitleState) == kTitleNewGame, "it waits for a press", i32(kNewGameStep));
+    step(circle);
+    step(0);
+    Expect(i32(kTitleState) == kTitleMenu && !g_newGames && !word(kOnWord), "circle: closed, back in the menu", i32(kTitleState));
+    open();
+    if (*reinterpret_cast<std::int16_t*>(g_page + kPagePicked)) step(up);
+    settings[kSetVibration / 4] = 1;  // the game sets it back when the window closes
+    step(cross);
+    Expect(!CoopOn() && i32(kNewGameStep) == 1 && !word(kOnWord) && settings[kSetVibration / 4] == 1, "Single Player: on to the difficulty; the vibration stays as set", i32(kNewGameStep));
+    step(circle);
+    Expect(i32(kNewGameStep) == 3 && word(kOnWord), "back from there: our question again", i32(kNewGameStep));
+    step(cross), i32(kNewGameStep) = 7, step(0);
+    Expect(!CoopOn() && g_newGames == 1 && !g_waitsDrawn, "Single Player starts at its Yes", g_newGames);
+    g_saves = false, open();
+    if (!*reinterpret_cast<std::int16_t*>(g_page + kPagePicked)) step(up);
+    step(cross);
+    Expect(!CoopOn() && i32(kNewGameStep) == 3 && word(kVibrationWords) == 0x0E, "co-op saves broken: it says so and asks again", i32(kNewGameStep));
+    g_saves = true;
 
     const auto yes = [&](bool host, int difficulty) {
-        g_host = host, menu(0), step(cross);
-        Screen s;
-        if (TitleScreen(&s) && s.selected == 0) step(down);
-        step(cross), step(0);
-        settings[kSetDifficulty / 4] = difficulty, i32(kNewGameYes) = 1, i32(kMenuWindow) = 0;
+        g_host = host, open();
+        if (!*reinterpret_cast<std::int16_t*>(g_page + kPagePicked)) step(down);
+        step(cross);
+        settings[kSetDifficulty / 4] = difficulty, i32(kNewGameBefore) = 6, i32(kNewGameStep) = 7;
     };
     std::uint32_t clock = 5000;
     const auto hear = [&](int state, int difficulty) {
@@ -628,17 +701,10 @@ void TitleMenu() {
     const auto say = [&] { g_said = {}, TitleFrame(clock += 1000); return static_cast<int>(g_said.state); };
     g_age = ~0u, yes(true, 1), step(0), step(0);
     Expect(CoopOn() && g_link && g_coopSaves && !g_newGames && says().find(L"to join (1/2)") != std::wstring::npos && say() == 1, "Co-op: Yes waits for the other player", g_newGames);
-    Expect(!i32(kMenuWindow), "nothing of it stays behind");
+    Expect(i32(kMenuWindow) && i32(kNewGameStep) == 7 && g_waitsDrawn >= 2, "in the window, which stays", g_waitsDrawn);
     step(circle);
-    Expect(i32(kTitleState) == kTitleMenu && !g_newGames, "back to the menu", i32(kTitleState));
-    step(0);
+    Expect(i32(kNewGameStep) == 6 && i32(kMenuWindow) && !g_newGames, "back to \"Proceed?\"", i32(kNewGameStep));
     Expect(says().empty() && say() == 0, "not ready any more", say());
-    {
-        auto* const list = g_save + kAbilities;
-        std::memset(list, 0, kAbilitiesMost), list[0] = 0x81;
-        yes(true, 2), list[1] = 0xC0, step(0), step(circle);  // as the game's Yes gives it
-        Expect(i32(kTitleState) == kTitleMenu && list[0] == 0x81 && !list[1], "going back takes back what Proud gave", list[1]);
-    }
     yes(true, 1), step(0), step(triangle);
     Expect(g_newGames == 1, "or start alone", g_newGames);
 
@@ -649,19 +715,21 @@ void TitleMenu() {
     hear(1, 0), step(0);
     Expect(!g_newGames && say() == 2, "they are: they have to know of us first", g_said.state);
     step(circle);
-    Expect(i32(kTitleState) == kTitleNewGame, "no way back now", i32(kTitleState));
+    Expect(i32(kNewGameStep) == 7 && i32(kMenuWindow), "no way back now", i32(kNewGameStep));
     const int old = g_forgot;
     hear(2, 0), step(0);
     Expect(!g_newGames && says().find(L"New Game (2/2)") == 0, "both: it says so for a moment", g_newGames);
     Sleep(800), step(0);
     Expect(g_forgot == old + 1, "a new game: what the last one still owed is dropped", g_forgot - old);
     Expect(g_newGames == 1 && settings[kSetDifficulty / 4] == 1, "both: it starts, with the host's own difficulty", g_newGames);
+    Expect(say() == 2, "and goes on saying so until it is in the game", g_said.state);
     auto* const abilities = g_save + kAbilities;
     std::memset(abilities, 0, kAbilitiesMost), abilities[0] = 0x81;
     yes(false, 0), hear(2, 2), step(0), Sleep(800), step(0);
     Expect(g_newGames == 1 && settings[kSetDifficulty / 4] == 2 && abilities[1] == 0xC0, "the friend takes the host's Proud, with what it gives", abilities[1]);
+    std::memset(abilities, 0, kAbilitiesMost), abilities[0] = 0x81;
     yes(false, 2), hear(3, 1), step(0);
-    Expect(g_newGames == 1 && settings[kSetDifficulty / 4] == 1 && !abilities[1] && abilities[0] == 0x81, "or gives it back; and the host in the game already isn't waited for", settings[kSetDifficulty / 4]);
+    Expect(g_newGames == 1 && settings[kSetDifficulty / 4] == 1 && !abilities[1] && abilities[0] == 0x81, "or doesn't get it; and the host in the game already isn't waited for", settings[kSetDifficulty / 4]);
     g_age = 3000, TitleFrame(clock += 1000), g_age = 20, yes(true, 1), step(0);
     Expect(!g_newGames, "back after being away: what they said before counts for nothing", g_newGames);
     i32(kAppMode) = kModeRoom;

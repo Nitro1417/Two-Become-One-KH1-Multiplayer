@@ -65,6 +65,7 @@ bool HasMotion(std::uintptr_t actor, std::uint32_t motion) {
 bool CanFloat(std::uintptr_t actor, bool ours) {
     const std::uint32_t clip = g_clips[Read<std::int32_t>(Exe() + kWorld) == kAtlantica];
     if (!clip) return false;
+    GrabEnds(actor);
     const std::uintptr_t to = PartnerSpace() + (ours ? 0x28000 : 0x2A000), slots = to + 4 * kListMax;
     const auto handle = Call<std::uint32_t(__fastcall*)(std::uintptr_t)>;
     const std::uint32_t mine[2] = {handle(kHandleOf)(to), handle(kHandleOf)(slots)};

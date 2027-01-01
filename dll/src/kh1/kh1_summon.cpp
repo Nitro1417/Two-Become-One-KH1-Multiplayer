@@ -30,7 +30,6 @@ constexpr int kList = 0xC0;                         // of a motion set: its list
 constexpr int kSets = 4;                            // first bundle's 2 and 3, second one's 1 and 2
 constexpr int kInUse = 2, kTables = 0x10;           // an actor has tables for two sets, the second for motions from 0xC8 on
 constexpr int kCreatures = 6, kNone = -1;
-constexpr std::uint32_t kMagic = 0x4331484B;  // "KH1C"
 constexpr std::uint32_t kEveryMs = 33, kSilentMs = 600, kSettleMs = 1500, kLoadMs = 5000;
 constexpr int kTries = 3;
 constexpr float kBlend = 5.0f;
@@ -99,7 +98,7 @@ void Say(const Pose& mine, std::uint32_t nowMs) {
         lastMotion = motion, lastTime = time;
         if (nowMs - last < kEveryMs) return;
         last = nowMs;
-        SummonPacket s {kMagic, static_cast<std::uint8_t>(id), {}, {}};
+        SummonPacket s {kSummonMagic, static_cast<std::uint8_t>(id), {}, {}};
         const std::uintptr_t first = Read<std::uintptr_t>(Exe() + kSummonFirst), second = Read<std::uintptr_t>(Exe() + kSummonBundle);
         if (std::uintptr_t sets[kSets]; first && second && Read<std::uint32_t>(Exe() + kSummonStep) >= 4) {
             SetsOf(first, second, sets);
@@ -228,7 +227,7 @@ bool SummonHeard(const void* data, int len) {
     SummonPacket s {};
     if (len != sizeof(s)) return false;
     std::memcpy(&s, data, sizeof(s));
-    if (s.magic != kMagic) return false;
+    if (s.magic != kSummonMagic) return false;
     if (s.which >= kCreatures || s.sets[0] > kSets || s.sets[1] > kSets || !Valid(s.p)) return true;
     const std::uint32_t now = GetTickCount();
     if (s.which != g_which || now - g_heardMs > kSilentMs) g_poses.Clear();

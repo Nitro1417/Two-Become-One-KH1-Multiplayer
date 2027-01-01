@@ -4,6 +4,8 @@
 // that runs the room rolls them and tells the other one, which puts out the very same; what its own copies of the enemies
 // would drop is left out. HP and MP orbs heal whoever takes them. Munny and items are paid to both.
 // Spending, selling and using never come here: only the places where the game picks something up are watched.
+#include "kh1_late.hpp"
+
 #include <windows.h>
 #include <intrin.h>
 
@@ -41,6 +43,9 @@ using ChestFn = void(__fastcall*)(std::uintptr_t, std::uintptr_t);
 DropListFn g_dropList = nullptr;
 DropRowFn g_dropRow = nullptr;
 BreakFn g_break = nullptr;
+void(__fastcall* g_gone)(std::uintptr_t) = nullptr;
+std::uint32_t g_brokeLast = 0, g_brokeAt = 0;  // told already, with its drop
+bool g_theyBroke = false;
 HandOverFn g_handOver = nullptr;
 NearFn g_near = nullptr;
 OrbFn g_takeOrb = nullptr;
@@ -169,6 +174,7 @@ void __fastcall HookDropRow(int row, const float* at) {
 void __fastcall HookBreak(std::uintptr_t thing, int which) {
     const auto id = Read<std::uint32_t>(thing + kId);
     if (!g_on || !id || !FightTogether()) return g_break(thing, which);
+    g_brokeLast = id, g_brokeAt = GetTickCount();
     if (g_things.Dropped(id)) return;  // they broke it before us: its drop is here
     Broken b {};
     b.thing = id, b.how = reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == Exe() + kAfterLight ? kLightBreaks : kBreaks;
@@ -181,6 +187,31 @@ void __fastcall HookBreak(std::uintptr_t thing, int which) {
     g_books.Add(b.drop);
     PutOut(b.drop);
     Tell(kBroken, b);
+}
+
+// Every broken thing but the light kind goes this way, with or without anything in it. Hercules can only be hurt once a barrel
+// has hit him, and his barrels have no drops: each player used up their own.
+void __fastcall HookGone(std::uintptr_t thing) {
+    const auto id = Read<std::uint32_t>(thing + kId);
+    g_gone(thing);
+    if (!g_on || g_theyBroke || !id || !FightTogether() || (id == g_brokeLast && GetTickCount() - g_brokeAt < 1000)) return;
+    Broken b {};
+    b.thing = id, b.how = kEmpty, b.drop.id = 1, b.drop.place = static_cast<std::uint16_t>(PlaceNow()), b.drop.mode = kFromRow;
+    Tell(kBroken, b);
+}
+
+// What is in our player's hands stays whole; nothing comes out of it then. A barrel doesn't go off here: its blast hit once already.
+void TheyBrokeIt(std::uintptr_t a, bool light) {
+    if (FromHandle(Read<std::uint32_t>(a + kCarried))) return;
+    const std::uintptr_t record = FromHandle(Read<std::uint32_t>(a + kThingData)), effects = FromHandle(Read<std::uint32_t>(a + kEffects));
+    const bool blast = record && Read<std::uint16_t>(record + kThingKind) == kBarrel;
+    alignas(16) float at[4] = {};
+    Call<void(__fastcall*)(std::uintptr_t, std::uint32_t, float, float*)>(kHandsAt)(a, 0x8003, 0.0f, at);
+    if (effects) Call<void(__fastcall*)(std::uintptr_t, int, int, const float*)>(kPuff)(effects, blast ? 4 : 0, blast ? -10000 : 20000, at);
+    g_theyBroke = true;
+    if (!light && FromHandle(Read<std::uint32_t>(a + kHeldBy))) g_gone(a);  // it reads that one without asking; nobody has touched the thing = none
+    else Call<void(__fastcall*)(std::uintptr_t)>(kRemove)(a);
+    g_theyBroke = false;
 }
 
 void WeTook(const Taken& t);
@@ -228,6 +259,14 @@ void __fastcall HookHandOver(std::uintptr_t thing, std::uintptr_t who) { HandOve
 void __fastcall HookNear(std::uintptr_t thing) { HandOver(thing, kIsTaken, [&] { g_near(thing); }); }
 
 void TheyBroke(const Broken& b) {
+    if (b.how == kEmpty) {
+        if (b.drop.place != PlaceNow() || RoomCloses()) return;
+        for (int i = 0; i < kActorCount; ++i) {
+            const std::uintptr_t a = Exe() + kActors + static_cast<std::uintptr_t>(i) * kActorSize;
+            if (Here(a) && Read<std::uint32_t>(a + kId) == b.thing) return TheyBrokeIt(a, false);
+        }
+        return;
+    }
     if (b.drop.place != PlaceNow()) return g_books.Add(b.drop);
     std::uint16_t ours = 0;
     const auto way = b.how == kOfScript ? g_scripts.Theirs(b.thing, LinkHost(), GetTickCount(), &ours) : g_things.Theirs(b.thing, LinkHost(), GetTickCount(), &ours);
@@ -253,13 +292,7 @@ void TheyBroke(const Broken& b) {
             Call<void(__fastcall*)(std::uintptr_t, float, float)>(kFadeOut)(a, 0.0f, Read<float>(Exe() + kFadeTime));
             return Write<std::uint32_t>(a, Read<std::uint32_t>(a) | 0x68);
         }
-        // In our hands it stays whole; nothing comes out of it then. A barrel doesn't go off here: its blast hit once already.
-        if (FromHandle(Read<std::uint32_t>(a + kCarried)) || (b.how == kBreaks && !FromHandle(Read<std::uint32_t>(a + kHeldBy)))) return;
-        alignas(16) float at[4] = {};
-        Call<void(__fastcall*)(std::uintptr_t, std::uint32_t, float, float*)>(kHandsAt)(a, 0x8003, 0.0f, at);
-        if (const std::uintptr_t effects = FromHandle(Read<std::uint32_t>(a + kEffects)))
-            Call<void(__fastcall*)(std::uintptr_t, int, int, const float*)>(kPuff)(effects, 0, 20000, at);
-        return Call<void(__fastcall*)(std::uintptr_t)>(b.how == kLightBreaks ? kRemove : kThingGone)(a);
+        return TheyBrokeIt(a, b.how == kLightBreaks);
     }
 }
 
@@ -321,7 +354,9 @@ void __fastcall HookOpenChest(std::uintptr_t sora, std::uintptr_t chest) {
 // The small line that says what was found; 2 = no room for it. Only what comes from the other player goes through here: its
 // brightness is a hair over 1, so that it can be told from our own when its turn comes, and then their name is put to it.
 constexpr std::uint32_t kTheirs = 0x3F800001;
+bool g_quiet = false;  // give, but say nothing
 void Line(int item, int result, bool theirs = true) {
+    if (g_quiet) return;
     const auto before = Read<std::int32_t>(Exe() + kFoundCount);
     Call<void(__fastcall*)(int, int)>(kFoundLine)(result == kGaveNothing ? 2 : result == kGaveToBag, item);
     const auto now = Read<std::int32_t>(Exe() + kFoundCount);
@@ -510,7 +545,54 @@ void TheyBought(const Bought& b) {
     Tell(kBought, rest);
 }
 
+// What we missed of the story (kh1_late.hpp): all of it in one go, the first few with a line on the screen.
+std::vector<LateOwed> g_owed;
+bool Owns(const Given& g) {  // one of which there is only one
+    const auto all = reinterpret_cast<const std::uint8_t*>(Read<std::uintptr_t>(Exe() + kCharacters));
+    std::uint16_t w = static_cast<std::uint16_t>(g.what << 8);
+    if (g.kind == kChestReward) {
+        const auto rewards = Read<std::uintptr_t>(Exe() + kRewards);
+        if (!rewards) return true;
+        w = Read<std::uint16_t>(rewards + 2 * g.what);
+    }
+    const std::uint8_t what = w >> 8, whose = w >> 4 & 0xF;
+    if ((w & 0xF) == 1) {
+        const std::uint8_t* list = all + (whose < kCopyCharacters ? whose * kCopyOneCharacter + kCopyAbilities : kCopyShared);
+        return std::any_of(list, list + kCopyAbilitiesCount, [&](std::uint8_t a) { return (a & 0x7F) == what; });
+    }
+    if (all[kBag + what]) return true;
+    for (int c = 0; c < kCopyCharacters; ++c) {
+        const std::uint8_t* one = all + c * kCopyOneCharacter;
+        if (one[kWeaponWorn] == what || std::count(one + kCopyWorn, one + kCopyPockets + kCopyPocketsCount, what)) return true;
+    }
+    return false;
+}
+void PayOwed() {
+    constexpr int kSaid = 5;
+    int given = 0, taken = 0, had = 0;
+    for (const LateOwed& o : g_owed) {
+        if (!g_gifts.Late(o.gift, GetTickCount()) || (o.once && Owns(o.gift))) {
+            ++had;
+            continue;
+        }
+        g_quiet = given >= kSaid;
+        TheyWereGiven(o.gift);
+        ++(o.gift.count < 0 ? taken : given);
+    }
+    g_quiet = false;
+    Log("drops: of the story we missed: %d given, %d handed over, %d we have", given, taken, had);
+    g_owed.clear();
+}
+
 }  // namespace
+
+void DropsLate(const std::uint8_t* before, const std::uint8_t* after) {
+    if (!g_on) return;
+    const auto more = OwedFor(before, after);
+    g_owed.insert(g_owed.end(), more.begin(), more.end());
+    if (!more.empty()) Log("drops: the story that came over gives %zu things", more.size());
+}
+void DropsLoaded() { g_owed.clear(), g_gifts.Loaded(); }
 
 bool ChestOpens() {
     const std::uint32_t passed = GetTickCount() - g_chestAt;
@@ -522,6 +604,7 @@ void DropsInit() {
     g_on = Hook(kDropFromList, reinterpret_cast<void*>(&HookDropList), reinterpret_cast<void**>(&g_dropList)) &&
            Hook(kDropFromRow, reinterpret_cast<void*>(&HookDropRow), reinterpret_cast<void**>(&g_dropRow)) &&
            Hook(kBreakDrops, reinterpret_cast<void*>(&HookBreak), reinterpret_cast<void**>(&g_break)) &&
+           Hook(kThingGone, reinterpret_cast<void*>(&HookGone), reinterpret_cast<void**>(&g_gone)) &&
            Hook(kHandOver, reinterpret_cast<void*>(&HookHandOver), reinterpret_cast<void**>(&g_handOver)) &&
            Hook(kNearThing, reinterpret_cast<void*>(&HookNear), reinterpret_cast<void**>(&g_near)) &&
            Hook(kTakeOrb, reinterpret_cast<void*>(&HookTakeOrb), reinterpret_cast<void**>(&g_takeOrb)) &&
@@ -562,7 +645,7 @@ void DropsContinued() {
         std::erase_if(g_news, [](const News& n) { return n.kind == kTaken; });
 }
 
-void DropsForget() { g_news.clear(), g_took.count = 0, g_things.Clear(), g_gifts.Clear(), g_scripts.Clear(); }
+void DropsForget() { g_news.clear(), g_took.count = 0, g_things.Clear(), g_gifts.Clear(), g_scripts.Clear(), g_owed.clear(); }
 
 void DropsFrame(const Pose& mine) {
     static std::uint32_t told = 0;
@@ -571,6 +654,7 @@ void DropsFrame(const Pose& mine) {
     if (place != PlaceNow() || !Read<std::uintptr_t>(Exe() + kSoraActor)) place = PlaceNow(), g_things.Clear(), g_scripts.Clear();  // a room as new
     Given gift;
     while (g_on && g_gifts.Pay(PlaceNow(), mine.field && Sora(), GetTickCount(), &gift)) ForGood([&] { TheyWereGiven(gift); });
+    if (!g_owed.empty() && mine.field && Sora()) ForGood(PayOwed);
     // In the field alone: a load or a scene has no floor to put anything on, and a menu's bag is a copy.
     while (g_on && !g_news.empty() && mine.field) {
         const std::uintptr_t sora = Sora();

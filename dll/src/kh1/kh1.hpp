@@ -60,6 +60,38 @@ bool PartnerInit();
 void PartnerFrame(const Pose* partner, const Pose& mine, std::uint32_t nowMs);  // null = nobody to show
 
 bool InScene();                  // a story scene is running, or a talk
+struct Matrix;
+void TagInit();
+void TagOpen(bool open);          // every frame: their menu is open
+void TagSeen(std::uintptr_t actor, const Matrix* joints, int count);  // they are being drawn
+void TagDraw();                   // into the picture, before our lines
+void ScreenLetters(const char* text, int x, int y, int size, std::uint32_t colour);  // the game's, x their middle
+bool SceneTogether();
+void GummiInit();
+void GummiDraw();                  // only while the game draws
+void PictureFill(float left, float top, float right, float bottom, std::uint32_t colour);  // likewise; of 512 by 448
+void PictureTitle(const char* text, float left, float right, float middle, float high, float light, std::uint32_t above, std::uint32_t below);  // slanted capitals (TagFont)
+void NoticeDraw();                 // likewise
+void PictureLetters(const char* text, float x, float y, int size, std::uint32_t colour);   // their middle; size 14 = small
+bool FlightPaused();
+bool FlyingTogether();             // both fly the same course
+void GummiFrame(std::uint32_t nowMs);
+bool GummiHeard(const void* data, int len);
+void VoiceInit();
+void VoiceTell(Pose* mine);
+void VoiceFrame(const Pose* partner);  // null = not connected
+struct Body {
+    Character who;
+    std::uintptr_t file;  // what it comes from
+};
+Body OwnBody();      // what they see themselves as: Sora until the other's file is there
+Body PartnerBody();
+void SoundFrame();                // a stuck sound engine is started again
+void MenuInit();
+void MenuFrame(std::uint32_t nowMs);
+bool MenuHeard(const void* data, int len);
+bool MenuFigure(std::uintptr_t skeleton);  // the other player's, in the main menu            // a story scene, with the other player in the room
+bool InMatch();                  // a match in the arena
 bool ChestOpens();               // our player is at a chest: the game takes the controls, as in a scene
 void GearFrame(const Pose& mine, std::uint32_t nowMs);  // Donald's and Goofy's gear is one set (kh1_gear.cpp)
 bool GearHeard(const void* data, int len);
@@ -79,7 +111,34 @@ bool MakeReady(std::uintptr_t file, std::uint32_t size, bool motions);  // a fil
 std::uintptr_t SpawnShown(std::uint32_t id, std::uintptr_t record, std::uintptr_t model, const Pose& p);  // 0 = refused
 void MoveShown(std::uintptr_t actor, const Pose& p);
 void PlayShown(std::uintptr_t actor, std::uint16_t motion, float blend);
+// Whom an enemy goes for (kh1_prey.cpp).
+void PreyInit();
+class PreyScope {  // whose script runs now, 0 = no enemy's
+public:
+    explicit PreyScope(std::uintptr_t foe);
+    ~PreyScope();
+    PreyScope(const PreyScope&) = delete;
+    PreyScope& operator=(const PreyScope&) = delete;
+
+private:
+    std::uintptr_t before_;
+};
+bool PreyThem(std::uintptr_t foe);              // the other player rather than ours
+void PreyTold(std::uintptr_t foe, bool them);   // the other game says so
+// Attacks that take hold of a player (kh1_grab.cpp).
+enum class Grab { kNo, kPlays, kAgain };  // the figure gets the pose's motion; it has the right one already; as if it had none yet
+bool GrabInit();
+std::uint32_t GrabbedBy();                                        // Pose::lender
+Grab GrabFrame(std::uintptr_t actor, const Pose& p, std::uint16_t before);
+bool GrabMoves(std::uintptr_t actor, std::uint32_t motion);       // a script may give the figure this motion
+void GrabHeard(const void* data);
+void GrabTest(std::uintptr_t by, std::uintptr_t victim);         // for tests only
+void GrabLate(std::uint32_t nowMs);                               // each frame
+void GrabEnds(std::uintptr_t actor);                              // their own motions again
 std::uintptr_t PartnerActor();   // their character in this room, 0 = none
+bool RoomCloses();               // nothing may be spawned any more
+bool IsPartner(std::uintptr_t actor);  // that one, or its image
+std::uintptr_t PartnerImage(const Pose& mine);  // what their gauge and face look at, also while that one is away; 0 = not here
 void PartnerNumbers(const Pose& p);  // its battle numbers, to be hit by
 std::uintptr_t PartnerSpace();   // 0x4000 bytes the game can have handles of, 0 = none
 
@@ -89,6 +148,7 @@ void FightFrame(const Pose& mine, std::uint32_t nowMs);
 void FightLastHit(std::uintptr_t actor);  // one that nobody survives
 int EnemyHp();                              // 1 to 3 times: the host's choice
 void SetEnemyHp(int times);
+int FightGroup();     // of the room's groups of enemies the one the other player fights, 0 = none; -1 = others are still here
 bool FightFollows();  // the other player's game runs the enemies here
 bool FightBoss();                           // a boss fight in our room
 void FightHeal(int hp);                    // the other player gets HP from us
@@ -142,7 +202,7 @@ void TargetInit();              // the other player in the PARTY list for Cure a
 bool ItemForAll();              // one for everybody is being used, them included
 
 void GaugeInit();               // the other player's HP beside the party's (kh1_gauge.cpp)
-void GaugeFrame();
+void GaugeFrame(const Pose& mine);
 bool GaugeAlarm();              // it warns: their HP are low
 void FaceInit();                // the face in it (kh1_face.cpp)
 void OwnFace(Character who);    // each frame: our own player's
@@ -165,14 +225,19 @@ void FightForget();
 void DropsCopied();        // as FightCopied, FightContinued
 void DropsContinued();
 void DropsForget();
+void DropsLate(const std::uint8_t* before, const std::uint8_t* after);  // our story, and as it came from the other game: its gifts
+void DropsLoaded();                                                    // another save from here on
 void TitleInit();          // co-op on the title screen (kh1_title.cpp)
 void TitleFrame(std::uint32_t nowMs);
 bool TitleHeard(const void* data, int len);
 bool TitleScreen(Screen* s);  // it has something to show
+bool TitleWaits(Screen* s);   // the same for what is in the NEW GAME window
+const std::uint8_t* TitleText(int id);  // our words for one of the menus' texts, or null
 void OverInit();           // one Game Over for both (kh1_over.cpp)
 void OverFrame(const Pose& mine, std::uint32_t nowMs);
 bool OverHeard(const void* data, int len);
 bool OverScreen(Screen* s);
+bool GummiScreen(Screen* s);
 
 void FrameWork();          // everything we do in a frame (kh1_main.cpp)
 

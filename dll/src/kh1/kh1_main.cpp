@@ -58,12 +58,12 @@ bool KnownGame() {
         Log("this isn't the KH1 version the mod knows (Steam 1.0.0.2): image size 0x%lX", nt->OptionalHeader.SizeOfImage);
         return false;
     }
-    for (const game::Function* f : {&game::kSpawn, &game::kRemove, &game::kPlayMotion, &game::kSetMotion, &game::kNextMotion, &game::kVariant, &game::kFindRecord,
+    for (const game::Function* f : {&game::kSpawn, &game::kRemove, &game::kPlayMotion, &game::kSetMotion, &game::kNextMotion, &game::kFillRect, &game::kDrawShip, &game::kObjectHit, &game::kObjectThere, &game::kFlightAim, &game::kShowEffect, &game::kKeepEffect, &game::kMoveEffect, &game::kEndEffect, &game::kTaskBusy, &game::kPathPoint, &game::kSay, &game::kReadyLine, &game::kPlayLine, &game::kStopLine, &game::kReadyFileLine, &game::kPlayFileLine, &game::kStopFileLine, &game::kLinePlays, &game::kOpenMenu, &game::kMakeFigure, &game::kFigureFiles, &game::kDrawBoxes, &game::kStatusOpen, &game::kStatusList, &game::kStatusHelp, &game::kStatusPage, &game::kWorkOut, &game::kFilesBusy, &game::kFreeFiles, &game::kLoadGroup, &game::kGroupLoaded, &game::kMember, &game::kSoraDies, &game::kLends, &game::kCharacterOf, &game::kLendSet, &game::kGiveBack, &game::kVariant, &game::kFindRecord,
                                     &game::kMotionsOf, &game::kHandleOf, &game::kQueueLoad, &game::kRelocate,
                                     &game::kFixModelA, &game::kFixModelB, &game::kFixMotion, &game::kPackageOf, &game::kFromHandle, &game::kDraw, &game::kEnter, &game::kLeaveParty, &game::kFoeOver, &game::kTakeOut,
-                                    &game::kLoadEnd, &game::kShowBox, &game::kSaveOpen, &game::kFindEntry, &game::kNew, &game::kPauseLoop, &game::kRunScripts, &game::kStartEvent, &game::kTrigger, &game::kGiveControls, &game::kSetOf, &game::kItemHeals, &game::kChangeMp, &game::kUseItem, &game::kItem, &game::kFillMenu, &game::kDrawCommand, &game::kWho, &game::kGaugePlace, &game::kGaugeFor, &game::kDrawFace, &game::kUpload, &game::kPartyHits, &game::kGetUp, &game::kPartyStep, &game::kChangeHp, &game::kTellRoom, &game::kFoeStep, &game::kActionStep, &game::kCast, &game::kEffectMake, &game::kWearWeapon, &game::kRefreshNumbers, &game::kBladeTextures, &game::kMeshTextures, &game::kEffectHeld, &game::kEffectBy, &game::kActorsStep, &game::kSummonPictures, &game::kEffectGone, &game::kMove, &game::kEffectOn, &game::kFreeScript, &game::kMakeHit, &game::kNewHit, &game::kNextHit, &game::kAreasOf, &game::kCanBeHit, &game::kExpOf, &game::kExpAt,
+                                    &game::kLoadEnd, &game::kIsSolid, &game::kShowBox, &game::kSaveOpen, &game::kFindEntry, &game::kNew, &game::kPauseLoop, &game::kRunScripts, &game::kStartEvent, &game::kTrigger, &game::kGiveControls, &game::kSetOf, &game::kItemHeals, &game::kChangeMp, &game::kUseItem, &game::kItem, &game::kFillMenu, &game::kDrawCommand, &game::kWho, &game::kGaugePlace, &game::kGaugeFor, &game::kDrawFace, &game::kUpload, &game::kPartyHits, &game::kGetUp, &game::kPartyStep, &game::kChangeHp, &game::kTellRoom, &game::kFoeStep, &game::kActionStep, &game::kCast, &game::kEffectMake, &game::kWearWeapon, &game::kRefreshNumbers, &game::kBladeTextures, &game::kMeshTextures, &game::kEffectHeld, &game::kEffectBy, &game::kActorsStep, &game::kSummonPictures, &game::kEffectGone, &game::kMove, &game::kEffectOn, &game::kFreeScript, &game::kMakeHit, &game::kNewHit, &game::kNextHit, &game::kAreasOf, &game::kCanBeHit, &game::kExpOf, &game::kExpAt,
                                     &game::kDropFromList, &game::kDropFromRow, &game::kTakeOrb, &game::kTakeBox, &game::kFoundInThing, &game::kScriptBag, &game::kScriptPockets, &game::kScriptReward, &game::kScriptMunny, &game::kScriptDrop, &game::kOpenChest, &game::kChestIsOpen, &game::kChestSetOpen, &game::kGiveItem, &game::kGiveGummi, &game::kGiveAbility, &game::kAddMunny, &game::kMunnyCounter, &game::kFoundLine, &game::kDrawFound, &game::kPickupSound, &game::kHandsAt, &game::kUnit, &game::kRandom, &game::kFadeAway, &game::kBreakDrops, &game::kThingGone, &game::kPuff, &game::kHandOver, &game::kNearThing, &game::kFadeOut, &game::kAppendText, &game::kOpenBox, &game::kShopChosenFor, &game::kShopBuy,
-                                    &game::kConfigScreen, &game::kConfigHelp, &game::kGetSetting, &game::kSetSetting, &game::kMenuText, &game::kConfigActive, &game::kConfigBox, &game::kConfigBar, &game::kConfigArrow, &game::kMenuSound, &game::kTitleStep, &game::kCircleConfirms, &game::kOverOpen, &game::kOverMenu, &game::kOverList, &game::kCopyBack, &game::kCopyMake})
+                                    &game::kConfigScreen, &game::kConfigHelp, &game::kGetSetting, &game::kSetSetting, &game::kMenuText, &game::kConfigActive, &game::kConfigBox, &game::kConfigBar, &game::kConfigArrow, &game::kMenuSound, &game::kTitleStep, &game::kCircleConfirms, &game::kOverOpen, &game::kOverMenu, &game::kOverList, &game::kCopyBack, &game::kCopyMake, &game::kPicture, &game::kDarken, &game::kDrawText, &game::kNewGameWindow, &game::kMenuSparkle, &game::kSparkleOn, &game::kSparkleOff, &game::kTwoPage, &game::kWidgetFree, &game::kMenuButton, &game::kMenuLine, &game::kMenuShade})
         if (!SameCode(*f)) return false;
     return true;
 }
@@ -229,7 +229,7 @@ Pose LocalPose(std::uint32_t nowMs) {
         return p;
     if (Read<std::uint32_t>(sora + game::kStatus) & game::kBattleBit) p.flags |= kBattle;
     if (Read<std::uint32_t>(sora) & 0x4000 || !Read<std::uint32_t>(sora + game::kHeld)) p.flags |= kPlainHands;
-    p.field = (!Read<std::uint32_t>(g_exe + game::kInCutscene) || ChestOpens()) && !Read<std::uint32_t>(g_exe + game::kInGummi);
+    p.field = (!(Read<std::uint32_t>(g_exe + game::kInCutscene) & ~game::kMatchBits) || ChestOpens()) && !Read<std::uint32_t>(g_exe + game::kInGummi);
     p.x = Read<float>(sora + game::kPos);
     p.y = Read<float>(sora + game::kPos + 4);
     p.z = Read<float>(sora + game::kPos + 8);
@@ -242,8 +242,11 @@ Pose LocalPose(std::uint32_t nowMs) {
     p.motion = static_cast<std::uint16_t>(motion < kMotionSlots ? motion : 0);
     p.motionCount = count;
     p.holds = static_cast<std::uint8_t>((Holds() ? 1 : 0) | (Read<std::uint32_t>(sora + game::kAilments) & game::kWind ? 2 : 0) |
-                                        (Read<std::uint32_t>(sora + game::kMoveState) == game::kInFlight ? 4 : 0));
+                                        (Read<std::uint32_t>(sora + game::kMoveState) == game::kInFlight ? 4 : 0) |
+                                        (Read<std::uint32_t>(g_exe + game::kMenuOpen) ? 8 : 0));
     p.blade = BladeOurs();
+    p.lender = GrabbedBy();
+    VoiceTell(&p);
     return p;
 }
 
@@ -302,7 +305,10 @@ extern "C" __declspec(dllexport) void OnInit(const wchar_t* modFolder) {
     PauseInit();
     StoryInit(g_solo != 0);
     ScreenInit();
-    if (!g_solo) DiagInit();
+    TagInit();
+    MenuInit();
+    VoiceInit();
+    if (!g_solo) DiagInit(), GummiInit();
     SaveInit(!g_solo);
     if (g_solo) Log("SOLO_TEST: a copy of you follows, nothing is connected");
     else LinkInit(g_character, host), FightInit(false), CastInit(), LimitInit(), BladeInit(), SummonInit(), DropsInit(), ShopInit(), ConfigInit(), TitleInit(), OverInit(), DownInit(), TargetInit(), GaugeInit(), FaceInit();
@@ -317,10 +323,14 @@ void kh1coop::FrameWork() {
     bool there;
     if (g_solo) there = SoloPartner(mine, now, &partner);
     else LinkFrame(mine, now), there = LinkPartner(now, &partner);
+    TagOpen(there && partner.holds & 8);
     if (g_partner) PartnerFrame(there ? &partner : nullptr, mine, now);
+    SoundFrame();
+    VoiceFrame(there ? &partner : nullptr);
+    GummiFrame(now);
     RoamFrame(g_solo ? nullptr : LinkNewest(), mine, now);
     StoryFrame(mine, now);
-    if (!g_solo) FloatFrame(mine, now), DownFrame(mine, now), FightFrame(mine, now), CastFrame(mine, now), LimitFrame(mine, now), SummonFrame(mine, now), DropsFrame(mine), GearFrame(mine, now), GaugeFrame(), OwnFace(g_character), OwnName(g_character);
+    if (!g_solo) FloatFrame(mine, now), DownFrame(mine, now), FightFrame(mine, now), CastFrame(mine, now), GrabLate(now), LimitFrame(mine, now), SummonFrame(mine, now), DropsFrame(mine), GearFrame(mine, now), MenuFrame(now), GaugeFrame(mine), OwnFace(g_character), OwnName(g_character);
     PauseFrame(g_solo ? nullptr : LinkNewest(), mine);
     if (!g_solo) TitleFrame(now), OverFrame(mine, now), WatchFrame(now), DiagFrame(mine, now);
     // One line at the start (the launcher waits for it) and one whenever we go somewhere else.

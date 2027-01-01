@@ -118,7 +118,7 @@ std::uint32_t Make(int which, std::uintptr_t actor, bool own) {
 }
 
 void __fastcall HookDrawFace(std::uintptr_t actor, int frame, int* at, float alpha) {
-    if (actor && actor == PartnerActor()) {
+    if (IsPartner(actor)) {
         const std::uintptr_t n = Call<FromHandleFn>(kFromHandle)(Read<std::uint32_t>(actor + kNumbers));
         const int hp = n ? Read<std::int32_t>(n + kNumHp) : 1;
         const std::uint32_t now = GetTickCount();

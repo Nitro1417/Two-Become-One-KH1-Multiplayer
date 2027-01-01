@@ -7,6 +7,7 @@
 
 #include "../src/kh1/kh1_copy.hpp"
 #include "../src/kh1/kh1_drops.hpp"
+#include "../src/kh1/kh1_late.hpp"
 #include "../src/kh1/kh1_proto.hpp"
 
 using namespace kh1coop;
@@ -103,6 +104,60 @@ static void Scenes(unsigned seed) {
     Check(!s.Pay(9, true, 40000, &g), "forgotten");
 }
 
+// Whoever takes the story over gets what its scenes gave: each thing once, whether live, with the story, or both in any order.
+static void LateJoin(unsigned seed) {
+    std::mt19937 dice(seed);
+    const auto roll = [&](int n) { return static_cast<int>(dice() % n); };
+    std::uint8_t none[kStoryBytes] = {}, all[kStoryBytes] = {}, story[kStoryBytes] = {};
+    const auto set = [](std::uint8_t* s, const StoryMark& m) { m.bit ? s[m.at] |= m.bit : s[m.at] = (std::max)(s[m.at], m.from); };
+    for (const LateGift& l : kLateGifts) {
+        Check(l.got.at && l.got.at < kStoryBytes && l.gone.at < kStoryBytes, "a mark in the story");
+        Check(l.world >= 3 && l.world <= 0x10 && (Valid(Given {0, l.kind, 0, l.what, l.count})), "a gift the game has");
+        std::uint8_t one[kStoryBytes] = {}, two[kStoryBytes];
+        set(one, l.got), std::memcpy(two, one, sizeof(two)), set(two, l.gone);
+        const auto in = [&](const std::vector<LateOwed>& o, int kind, int what, int count) {
+            return std::count_if(o.begin(), o.end(), [&](const LateOwed& w) { return w.gift.kind == kind && w.gift.what == what && w.gift.count == count; });
+        };
+        Check(!Holds(l.got, none) && in(OwedFor(none, one), l.kind, l.what, l.count) > 0, "its scene has been: owed");
+        Check(OwedFor(one, one).empty() && in(OwedFor(one, none), l.kind, l.what, l.count) == 0, "nothing new, or a story further back: nothing owed");
+        if (l.gone.at) {
+            Check(in(OwedFor(one, two), kChestItem, l.item ? l.item : l.what, -1) == 1, "handed over while we were away");
+            Check(!in(OwedFor(none, two), l.kind, l.what, 1), "got and handed over: neither");
+        }
+    }
+    for (const LateGift& l : kLateGifts) set(all, l.got);
+    for (int run = 0; run < 1000; ++run) {
+        SceneGifts gifts;
+        const std::uint32_t now = roll(1 << 30);
+        const LateGift& l = kLateGifts[roll(static_cast<int>(std::size(kLateGifts)))];
+        std::memcpy(story, none, sizeof(story));
+        set(story, l.got);
+        const auto owed = OwedFor(none, story);
+        const auto o = std::find_if(owed.begin(), owed.end(), [&](const LateOwed& w) { return w.gift.what == l.what && w.gift.kind == l.kind && w.gift.count == l.count; });
+        Given live {static_cast<std::uint16_t>(l.world << 8 | 5), l.kind, kLateToBag, l.what, l.count}, g;
+        int has = 0;
+        const int way = roll(6);
+        if (way == 0) has += gifts.Late(o->gift, now);  // the story alone
+        if (way == 1) gifts.Theirs(live, now), has += gifts.Pay(0, true, now, &g), has += gifts.Late(o->gift, now + 900000);  // live, and a load much later
+        if (way == 2) gifts.Theirs(live, now), has += gifts.Late(o->gift, now), has += gifts.Pay(0, true, now, &g);  // both in one frame
+        if (way == 3) has += gifts.Late(o->gift, now), gifts.Theirs(live, now + 60000), has += gifts.Pay(0, true, now + 90000, &g);  // their scene still ran
+        if (way == 4) has += gifts.Late(o->gift, now), has += gifts.Ours(live, now + 20000) != SceneGifts::kNothing;  // ours came as well
+        if (way == 5) {  // our own scene gave it, we died, Continue took it back, and the story came from the other game
+            has += gifts.Ours(live, now) != SceneGifts::kNothing;
+            gifts.Continued(now + 5000), --has;
+            has += gifts.Late(o->gift, now + 9000);
+        }
+        if (has != 1) Check(false, "late gift: once"), std::printf("     way %d: %d times\n", way, has);
+    }
+    SceneGifts s;
+    Given here {0x0901, kChestItem, kLateToBag, 254, 1}, there {0x0D01, kChestItem, kLateToBag, 254, 1};
+    s.Ours(here, 1000);
+    Check(s.Late(there, 2000) && !s.Late(here, 2000), "the same thing in another world is another one");
+    s.Clear();
+    Check(s.Late(there, 1000) && s.Ours(there, 1000 + 200000) == SceneGifts::kGiveAndTell, "much later it is a new one");
+    std::printf("     %zu gifts in the table, %zu owed to somebody new at the end of the story\n", std::size(kLateGifts), OwedFor(none, all).size());
+}
+
 // Somebody dies in the room where a scene gave them something, and Continue starts that room again.
 static void Again(unsigned seed) {
     std::mt19937 dice(seed);
@@ -187,6 +242,7 @@ static void Copy() {
 
 int main() {
     Again(7), Again(8);
+    LateJoin(9);
     Copy();
     for (unsigned seed = 1; seed <= 4; ++seed) Scenes(seed);
     Drop d {};

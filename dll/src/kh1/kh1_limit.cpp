@@ -23,7 +23,6 @@ namespace {
 
 using namespace game;
 
-constexpr std::uint32_t kMagic = 0x4531484B;  // "KH1E"
 constexpr int kMost = 14, kFloats = 16, kPacks = 7, kCreature = 5, kCalling = 6, kFoe = 7;
 constexpr int kGroups = 4;       // a packet each: 0 for the players' own, the rest for enemies'
 constexpr std::uint8_t kBehind = 1, kBy = 2;
@@ -171,7 +170,7 @@ std::uintptr_t __fastcall HookHeld(std::uintptr_t actor, std::uintptr_t data, st
 void Say(int group) {
     static bool more[kGroups] = {};
     EffectPacket p {};
-    p.magic = kMagic, p.version = kVersion, p.world = static_cast<std::uint8_t>(g_place >> 8), p.room = static_cast<std::uint8_t>(g_place);
+    p.magic = kLimitMagic, p.version = kVersion, p.world = static_cast<std::uint8_t>(g_place >> 8), p.room = static_cast<std::uint8_t>(g_place);
     p.group = static_cast<std::uint8_t>(group);
     // Too many at once: the newest.
     for (auto l = g_ours.rbegin(); l != g_ours.rend() && p.count < kMost && (!group || FightRuns()); ++l) {
@@ -256,7 +255,7 @@ bool LimitHeard(const void* data, int len) {
     EffectPacket p {};
     if (len < kHead || len > static_cast<int>(sizeof(p))) return false;
     std::memcpy(&p, data, static_cast<std::size_t>(len));
-    if (p.magic != kMagic) return false;
+    if (p.magic != kLimitMagic) return false;
     if (p.version != kVersion || p.count > kMost || p.group >= kGroups || len != kHead + p.count * static_cast<int>(sizeof(Effect))) return true;
     for (int i = 0; i < p.count; ++i) {
         if (p.effects[i].pack > kFoe) return true;

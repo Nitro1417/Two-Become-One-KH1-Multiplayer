@@ -14,12 +14,12 @@ State: `seen` = works in the real game (solo test); `done` = built, not yet seen
 | Loading into the same room together: both leave the black screen at once (5 s at most) | load_barrier | done |
 | A black wait says why: "Waiting for <name> to load in / to finish the scene / to come here too" | wait_screen | all three built; "come here too" (end of the Dive) not seen yet |
 | The two players are set a step apart after a load, so they don't push each other | spawn_step | works against a stand-in friend 2026-12-30 |
-| Names and notices in the game: joined, left, went down, at a story event | notices | built: joined, left, story event seen; "is down" (same room; against a boss also "heal them to get them up") built 2026-12-31, not yet played |
+| Names and notices in the game: joined, left, went down, at a story event | notices | built: joined, left, story event seen; "is down" and "Knocked out" with the other player's name played 2026-12-31 (against a boss it also says to heal them: that line not yet seen) |
 | Smooth movement of the other player | avatar_link, puppet | seen |
 | The other player's own weapon, in this world's look | copy_blade | done and played 2026-12-31 (kh1_blade.cpp) |
 | Their HP on the HUD with their face; KO face when down | party_hud | works between two real games on one PC 2026-12-30: HP, MP, faces of Riku, Kairi and Sora, hurt and KO face |
-| Their box and model on the pause menu's top screen | menu_sora | - |
-| Their voice in battle | roxas_voice | - |
+| Their box and model on the pause menu's top screen | menu_sora | works between two real games on one PC 2026-12-31 (kh1_menu.cpp) |
+| Their voice in battle | roxas_voice | works between two real games on one PC 2026-12-31 by the log (kh1_voice.cpp); nobody has listened yet. Riku has his own lines; the game has no battle lines of Kairi's, so she is quiet |
 | Only the **combat pause** is shared. The full menu stays each player's own and stops nobody else | pause_sync | works against a stand-in friend 2026-12-30 |
 | Connection lost: a screen with Continue Alone / Title Screen, closes by itself when they are back | link_watch, link_menu | works against a stand-in friend 2026-12-30 |
 
@@ -29,11 +29,11 @@ State: `seen` = works in the real game (solo test); `done` = built, not yet seen
 | --- | --- | --- |
 | A cutscene starts in both games together; the faster player waits at its end | load_barrier, scene_sync | works between two real games on one PC 2026-12-30; not in the Dive to the Heart (own choices) |
 | Only the host skips; the friend's game skips with it. Both can pause it | skip_sync, pause_sync | works between two real games on one PC 2026-12-30 |
-| The other player stands next to you in story scenes (option) | cutscene_twin | - |
+| The other player stands next to you in story scenes (option) | cutscene_twin | seen in both real games 2026-12-31 (kh1_twin.hpp, kh1_partner.cpp): Riku or Kairi, unless the scene has its own |
 | Apart: "<name> is at a story event: press F6 to join", for 60 s | free_roam | part: shown once; a long talk may count as an event |
 | Events a player accepts (a talk, a world's entrance, a challenge) wait until both accepted | scene_sync | differs: a talk is each player's own; a scene that can be skipped starts for both, nobody has to accept. World entrances, challenges: - |
-| A story fight that ends or fails for one ends for both; its timers and counters are the host's | scene_sync, mission_sync | - |
-| Story either player makes reaches the other's save; a save from another playthrough is asked about, not overwritten | story_sync | works between two real games on one PC 2026-12-30. What a scene gives: see Items |
+| A story fight that ends or fails for one ends for both; its timers and counters are the host's | scene_sync, mission_sync | part: the Olympus cups, played 2026-12-31: rounds, a defeat, coming to one that goes on (F6), one cup to its end and prize. Other cups, solo and time matches, other timed fights: not yet played |
+| Story either player makes reaches the other's save; a save from another playthrough is asked about, not overwritten | story_sync | works between two real games on one PC 2026-12-30; since 2026-12-31 also right before a scene is joined, so both see the same version of it. What a scene gives: see Items |
 
 ## Fights
 
@@ -42,9 +42,9 @@ State: `seen` = works in the real game (solo test); `done` = built, not yet seen
 | Same room: one set of enemies, run by the host's game. Either player's hits count, and either sets off a spawn | world_sync, world_mirror, spawn_sync | differs: run by whoever was in the room first. works between two real games on one PC 2026-12-30 (Agrabah) |
 | Walking into the other's fight: it goes on as it was, killed enemies stay dead (the host's game takes it over) | world_sync (handover) | works between two real games on one PC 2026-12-30; who was there first keeps running it |
 | Different rooms: each game runs its own enemies | world_sync | works between two real games on one PC 2026-12-30 |
-| Enemies and bosses go for the nearer player | aggro | the game's own choice (exe+0x2B8250) counts the other player like one of the party: checked 2026-12-31 on the game's code, the nearer one, never one knocked out. How often it takes the nearest, second or farthest is each enemy's own, as in the plain game |
-| A boss's grab or special move plays on the player it caught; some moves play for both | grab_sync, shared_move, reaction_sync | - |
-| The other player's spells, special attacks and summons are seen, with effects | motion_mirror, limit_sync, summon_sync | part: normal attacks, all seven spells, Donald's and Goofy's spells and enemies' shots work between two real games on one PC 2026-12-31 (kh1_cast.cpp); special attacks and all six summons too (Ragnarok not triggered yet) |
+| Enemies and bosses go for the nearer player | aggro | about 60 enemies' scripts only ever went for the player whose game runs them: now they pick one of the two (kh1_prey.cpp). The others: the game's own choice (exe+0x2B8250) counts the other player like one of the party: checked 2026-12-31 on the game's code, the nearer one, never one knocked out. How often it takes the nearest, second or farthest is each enemy's own, as in the plain game |
+| A boss's grab or special move plays on the player it caught; some moves play for both | grab_sync, shared_move, reaction_sync | done 2026-12-31 (kh1_grab.cpp, kh1_cast.cpp): tried between two real games on one PC with the test switch; not yet seen by chance in a fight |
+| The other player's spells, special attacks and summons are seen, with effects | motion_mirror, limit_sync, summon_sync | part: normal attacks, all seven spells, Donald's and Goofy's spells and enemies' shots work between two real games on one PC 2026-12-31 (kh1_cast.cpp); all five special attacks and all six summons too |
 | Donald and Goofy: one shared pair, the host's; same gear in both games; they heal the other player too | world_sync, gear_share, companion_heal | part: one shared pair and its healing works between two real games on one PC 2026-12-30; it is the pair of who runs the room; same gear: - (needs KH1's equipment menu seen running first; KH2's rules at the top of gear_share.cpp) same gear and abilities in both games played 2026-12-31 (kh1_gear.cpp) |
 | The other player is in the target list for Cure and items | target_row | works between two real games on one PC 2026-12-30: Cure, Potion, Ether, Elixir, the Mega items, getting them up |
 | 0 HP = down: up after 30 s or 6 s after the fight, with 26% HP; at once with a Cure or an item | downed | works between two real games on one PC 2026-12-31, in any room; floating as on the Continue screen |
@@ -84,7 +84,17 @@ Whether a player has EXP Zero on is read in that player's own game when the kill
 | Steam achievements off while co-op is on (option `ACHIEVEMENTS=1`); single player counts as always | kh2coop | built 2026-12-31 (kh1_steam.cpp), tested against a stand-in for Steam, not yet played |
 | Straight to the title screen, no intro logos | intro skip | works in the real game 2026-12-31 (kh1_title.cpp) |
 | Crash notes in the log | crash_log | done |
-| A stuck sound engine is restarted | sound_guard | - (check whether KH1 needs it) |
+| A stuck sound engine is restarted | sound_guard | built 2026-12-31 (kh1_sound.cpp), not yet tried in the game |
+
+## New in the KH2 mod since this list was made (looked through again 2026-12-31, KH2 v1.0.9)
+
+| KH2's rule | KH2 file | KH1 |
+| --- | --- | --- |
+| Whoever joins later, or missed a scene, still gets what the story gave without them (items, boss bonuses) | late_rewards | done, played 2026-12-31 (kh1_late.hpp) |
+| A small sign over a player whose menu is open | menu_tag | seen in the game 2026-12-31 (kh1_tag.cpp) |
+| The other player's page on the Status screen: level, EXP, HP, MP, AP, stats | status_peer | seen in the game 2026-12-31 (kh1_menu.cpp) |
+| The other player on the room map | map_marker | not needed: KH1 has no room map |
+| Messages drawn in the game's own picture, so they show in real Fullscreen too | screen_text | done, played 2026-12-31 (kh1_screen.cpp); real Fullscreen itself not tried |
 
 ## What only KH1 has
 
@@ -92,8 +102,10 @@ Whether a player has EXP Zero on is read in that player's own game when the kill
 - **Worlds that change Sora** (Atlantica, Halloween Town) and flying in Neverland: done and played 2026-12-31, the Phantom too.
 - **The story's own Riku and Kairi** in scenes and fights while the friend plays them: open.
 - **Trinity Marks** need Donald and Goofy: with one shared pair, a mark one player uses opens for both.
-- **Special attacks** and **summons** are seen by both, played 2026-12-31 (Ragnarok not tried). Dodge roll, guard and glide come with the motions.
-- **Olympus cups**, the Final Mix bosses, the 100 Acre Wood and Deep Jungle's games: one by one, after bosses.
-- **Gummi flights**: KH2 flies both together (gummi_flight). KH1's come last; until then each flies their own.
+- **Special attacks** and **summons** are seen by both, played 2026-12-31. Dodge roll, guard and glide come with the motions.
+- **Olympus cups**: one played from start to prize 2026-12-31, also defeat and coming to one that goes on. The Final Mix bosses, the 100 Acre Wood and
+  Deep Jungle's games: open.
+- **Gummi flights**: played between two real games on one PC 2026-12-31 (kh1_gummi.cpp). The start waits for the other player, and their ship as they built it
+  flies along with its HP bar. Kills, score and PAUSE count for both, and you see them fire.
 
 Not needed: Drive Forms, reaction commands and Limits as KH2 has them.

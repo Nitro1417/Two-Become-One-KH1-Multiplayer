@@ -26,10 +26,23 @@ int g_reads = 0;                     // pad reads since our last frame
 
 std::uint32_t Now(std::uintptr_t at) { return Read<std::uint32_t>(Exe() + at); }
 bool Up() { return g_inside && Now(kPauseOn); }
+// A Gummi flight's PAUSE (Continue, Select World) is a menu of its own, not the loop: step 0 = none, 4 = up.
+bool InFlight() { return Now(kAppMode) == kModeGummi && Now(kMenuKind) == kFlightMenu; }
+bool FlightUp() { return InFlight() && Now(kMenuStep) >= 1 && Now(kMenuStep) <= 4; }
 bool Wanted() { return g_held || (!g_ours && g_share.Wants()); }
 void Press(bool down) {
     const std::uint32_t b = Now(kPressed);
     Write<std::uint32_t>(Exe() + kPressed, down ? b | kPadStart : b & ~kPadStart);
+}
+
+// Start opens and closes it, so Start it is. A few reads' patience first: our own player's Start is news to g_share too.
+void FlightPause() {
+    static int reads = 0;
+    const std::uint32_t step = Now(kMenuStep);
+    const bool up = FlightUp();
+    const bool due = InFlight() && g_share.Wants() != up && (up ? step == 4 && Now(kMenuOpen) : step == 0 && !Now(kMenuBusy) && !Now(kMenuOff) && FlyingTogether());
+    reads = due ? reads + 1 : 0;
+    if (reads && reads % 40 == 5) Press(true);
 }
 
 bool MayOpen() {
@@ -59,7 +72,7 @@ void __fastcall HookPad() {
     g_pad();
     g_buttons |= Now(kPressed);
     if (g_held) Press(false);  // only the screen's own choices end it
-    if (!g_inside) return;
+    if (!g_inside) return FlightPause();
     if (++g_reads > 2) FrameWork();  // the loop runs without the frame call we get otherwise
     if (Up() && !Wanted()) Press(true);
 }
@@ -75,13 +88,13 @@ bool PauseInit() {
 }
 
 void PausePlace(Pose* mine) {
-    if (Up() && !g_ours) mine->flags |= kPaused;
+    if ((Up() && !g_ours) || FlightUp()) mine->flags |= kPaused;
     mine->pauseCount = g_share.count;
 }
 
 void PauseFrame(const Pose* peer, const Pose& mine) {
     g_reads = 0;
-    const bool up = Up();
+    const bool up = Up() || FlightUp();
     if (g_held) g_ours = true;
     if (g_ours) {
         if (!g_held && !up) g_ours = false, g_share = PauseShare {}, g_share.count = mine.pauseCount;
@@ -89,13 +102,14 @@ void PauseFrame(const Pose* peer, const Pose& mine) {
     }
     static bool was = false;
     const bool wanted = g_share.Wants();
-    const bool together = peer && LinkPeerAgeMs() < 2000 && peer->flags & kInRoom && mine.flags & kInRoom &&
-                      peer->world == mine.world && peer->room == mine.room;
+    const bool together = peer && LinkPeerAgeMs() < 2000 && (FlyingTogether() || (peer->flags & kInRoom && mine.flags & kInRoom &&
+                      peer->world == mine.world && peer->room == mine.room));
     g_share.Frame(up, together, together && peer->flags & kPaused, together ? peer->pauseCount : 0);
     if (up != was) Log("pause: %s (%s)", up ? "on" : "off", up == wanted ? "the other player" : "this player");
     was = up;
 }
 
+bool FlightPaused() { return FlightUp(); }
 void PauseHold(bool on) { g_held = on; }
 bool PauseHeldUp() { return g_ours && Up(); }
 

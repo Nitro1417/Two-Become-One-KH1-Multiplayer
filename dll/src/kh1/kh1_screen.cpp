@@ -1,7 +1,13 @@
-// kh1_screen.hpp's window, on a thread of its own: it keeps moving while the game's thread is busy.
+// What the mod has to say, in the game's own picture (as the KH2 mod's screen_text.cpp): the game puts a frame together and
+// ends it with its fade to black, and our lines go on top of that with the menus' letters. So they are there in a real
+// Fullscreen game as well, where no window shows. When the game can't draw them (its letters aren't loaded yet, or it isn't
+// drawing at all) kh1_screen.hpp's window says the same; that one is on a thread of its own.
 #include "kh1_screen.hpp"
 
+#include <atomic>
+
 #include "kh1.hpp"
+#include "kh1_proto.hpp"
 
 namespace kh1coop {
 namespace {
@@ -15,6 +21,42 @@ Screen Wanted() {
     const Screen s = g_wanted;
     ReleaseSRWLockShared(&g_lock);
     return s;
+}
+
+void (*g_realPicture)() = nullptr;
+std::atomic<std::uint64_t> g_drawnAt {0};
+
+void Text(const char* text, int x, int y, int size, std::uint32_t colour) {
+    std::uint8_t letters[96];
+    GameText(text, letters, sizeof letters);
+    const auto draw = reinterpret_cast<void (*)(int, std::uint32_t, int, int, const void*, int)>(Exe() + game::kDrawText.at);
+    draw(2, 0x80000000, x + 1, y + 1, letters, size);
+    draw(2, colour, x, y, letters, size);
+}
+
+void DrawInPicture(const Screen& s) {
+    using namespace game;
+    const auto at = Exe();
+    if (!s.low) {  // the rest steps back
+        const auto by = Read<std::uint64_t>(at + kDarkenBy);
+        Write<std::uint64_t>(at + kDarkenBy, 0x1801C1C1C);
+        reinterpret_cast<void (*)()>(at + kDarken.at)();
+        Write(at + kDarkenBy, by);
+    }
+    ScreenDrawLines(s, LinesOf(s));
+}
+
+void HookPicture() {
+    TagDraw();
+    GummiDraw();
+    NoticeDraw();
+    const Screen s = Wanted();
+    if (s.kind != Screen::kNone && Read<std::uint64_t>(Exe() + game::kLetters) && Read<int>(Exe() + game::kLetterSize) > 0) {
+        DrawInPicture(s);
+        if (GetTickCount64() - g_drawnAt > 1000) Log("screen: in the game's picture");
+        g_drawnAt = GetTickCount64();
+    }
+    g_realPicture();
 }
 
 BOOL CALLBACK FindGame(HWND w, LPARAM) {
@@ -33,7 +75,7 @@ void Tick() {
     if (s.kind == Screen::kNone && !IsWindowVisible(g_panel)) return;
     if (!g_game || !IsWindow(g_game)) g_game = nullptr, EnumWindows(FindGame, 0);
     RECT r {};
-    if (s.kind == Screen::kNone || !g_game || GetForegroundWindow() != g_game || IsIconic(g_game) || !GetClientRect(g_game, &r) || !r.bottom) {
+    if (s.kind == Screen::kNone || GetTickCount64() - g_drawnAt < 500 || !g_game || GetForegroundWindow() != g_game || IsIconic(g_game) || !GetClientRect(g_game, &r) || !r.bottom) {
         alpha = 0;
         ShowWindow(g_panel, SW_HIDE);
         return;
@@ -94,7 +136,30 @@ DWORD WINAPI PanelThread(void*) {
 
 }  // namespace
 
+void ScreenLetters(const char* text, int x, int y, int size, std::uint32_t colour) {
+    std::uint8_t letters[96];
+    GameText(text, letters, sizeof letters);
+    reinterpret_cast<void (*)(int, std::uint32_t, int, int, const void*, int)>(Exe() + game::kDrawText.at)(2, colour, x, y, letters, size);
+}
+
+void ScreenDrawLines(const Screen& s, const ScreenLines& p) {
+    const bool ask = s.kind == Screen::kAsk;
+    const int size = Read<int>(Exe() + game::kLetterSize);
+    char text[96];
+    const auto line = [&](const wchar_t* w, int y, int percent, std::uint32_t colour) {
+        WideCharToMultiByte(CP_ACP, 0, w, -1, text, sizeof text, nullptr, nullptr);
+        text[sizeof text - 1] = 0;
+        Text(text, 256, y, size * percent / 100, colour);
+    };
+    line(s.title, p.title, 115, 0x80F0F0F0);
+    line(s.line, p.line, 85, 0x80B0A8A0);
+    for (int i = 0; ask && i < 2; ++i) line(s.items[i], p.items[i], 100, i == s.selected ? 0x8040C8F0 : 0x80807870);
+    for (int i = 0, lit = static_cast<int>(GetTickCount64() / 400 % 3); !ask && i < 3; ++i)
+        Text(".", 256 + (i - 1) * 10, p.dots, size, i == lit ? 0x8040C8F0 : 0x80605850);
+}
+
 void ScreenInit() {
+    Hook(game::kPicture, reinterpret_cast<void*>(HookPicture), reinterpret_cast<void**>(&g_realPicture));
     if (HANDLE t = CreateThread(nullptr, 0, PanelThread, nullptr, 0, nullptr)) CloseHandle(t);
 }
 

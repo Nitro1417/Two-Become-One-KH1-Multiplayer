@@ -30,7 +30,7 @@ int Ask(std::uint32_t nowMs, Screen* s, const wchar_t* title, const wchar_t* lin
     PauseHold(true);
     if (!PauseHeldUp()) return g_upSince = 0, -1;  // a menu or a load is still up: right after it
     if (!g_upSince) g_upSince = nowMs | 1, g_selected = 0;
-    s->kind = Screen::kAsk;
+    s->kind = Screen::kAsk, s->paused = true;
     std::swprintf(s->title, 80, L"%ls", title);
     std::swprintf(s->line, 80, line, PeerName());
     std::swprintf(s->items[0], 40, L"%ls", first);
@@ -57,6 +57,7 @@ void WatchFrame(std::uint32_t nowMs) {
         PauseHold(false);
         return ScreenShow(Screen {});
     }
+    if (Screen s; GummiScreen(&s)) return ScreenShow(s);
     const LinkWatch::State before = g_watch.Now(), state = g_watch.Frame(LinkPeerAgeMs());
     if (state != before)
         Log("lost: %s", state == LinkWatch::kLost ? "nothing from the other game for 3 s" : "the other game is there");

@@ -8,6 +8,7 @@
 namespace kh1coop {
 
 constexpr int kCopyOneCharacter = 0x74, kCopyCharacters = 10;
+constexpr int kCopyWorn = 0x1D;                              // of a character: accessories, up to the pockets' count
 constexpr int kCopyPockets = 0x26, kCopyPocketsCount = 8;    // of a character: items
 constexpr int kCopyAbilities = 0x44, kCopyShared = 0x599, kCopyAbilitiesCount = 0x30;  // of a character; everybody's
 constexpr int kCopyBag = 0x499, kCopyBagEnd = 0x599;         // u8 how many

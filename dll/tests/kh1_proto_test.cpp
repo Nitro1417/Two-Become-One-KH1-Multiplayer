@@ -248,6 +248,15 @@ int main() {
         Check(d > 100 && d < 130 && most < 8.1f, "out of the same door: a step apart, in small steps");
         float dx = 0, dz = 0;
         Check(!h.Frame(1, fx, fz, 0, true, fx, fz, &dx, &dz), "later they may stand where they like");
+        StepApart one, two;  // loaded on a save point
+        float ax = 0, az = 0, bx = 0, bz = 0;
+        for (int i = 0; i < 60; ++i) {
+            float ex = 0, ez = 0;
+            dx = dz = 0;
+            one.Frame(1, ax, az, 0.7f, true, bx, bz, &dx, &dz, StepApart::kCloser), two.Frame(-1, bx, bz, 0.7f, true, ax, az, &ex, &ez, StepApart::kCloser);
+            ax += dx, az += dz, bx += ex, bz += ez;
+        }
+        Check(std::hypot(ax - bx, az - bz) > 50 && std::hypot(ax, az) < 45 && std::hypot(bx, bz) < 45, "on a save point: apart, and both still on it");
         StepApart far;
         far.Alone();
         Check(!far.Frame(1, 0, 0, 0, false, 0, 0, &dx, &dz), "nobody on the way: no step");

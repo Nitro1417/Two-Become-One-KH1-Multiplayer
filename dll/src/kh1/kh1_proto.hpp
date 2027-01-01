@@ -7,8 +7,20 @@
 
 namespace kh1coop {
 
-constexpr std::uint32_t kPoseMagic = 0x5031484B;  // "KH1P"
-constexpr std::uint16_t kVersion = 14;            // raised when Pose changes: both players need the same
+// How each message begins: "KH1" and a letter of its own. All of them are here, so that two can't have the same one.
+constexpr std::uint32_t Tag(char letter) { return 0x0031484B | static_cast<std::uint32_t>(letter) << 24; }
+constexpr std::uint32_t kPoseMagic = Tag('P'), kFoeMagic = Tag('F'), kHitMagic = Tag('H'), kStartMagic = Tag('N'), kOverMagic = Tag('G'), kGearMagic = Tag('W'),
+                        kLimitMagic = Tag('E'), kSummonMagic = Tag('C'), kStoryMagic = Tag('S'), kSheetMagic = Tag('M'), kFlightMagic = Tag('f'), kShipMagic = Tag('g'),
+                        kFireMagic = Tag('h');
+constexpr std::uint32_t kTags[] = {kPoseMagic, kFoeMagic, kHitMagic, kStartMagic, kOverMagic, kGearMagic, kLimitMagic, kSummonMagic, kStoryMagic, kSheetMagic, kFlightMagic, kShipMagic, kFireMagic};
+constexpr bool TagsDiffer() {
+    for (const auto& a : kTags)
+        for (const auto& b : kTags)
+            if (&a != &b && a == b) return false;
+    return true;
+}
+static_assert(TagsDiffer(), "two messages begin alike: whoever looks first takes both");
+constexpr std::uint16_t kVersion = 15;            // raised when Pose changes: both players need the same
 constexpr int kMotionSlots = 352;                 // a .mset's slot table
 
 enum class Character : std::uint8_t { kSora, kRiku, kKairi, kCount };
@@ -46,12 +58,14 @@ struct Pose {
     std::uint32_t talk;       // who or what it was started at, 0 = nothing
     std::uint8_t defence;     // Sora's, for what enemies do to them in the other game
     std::uint8_t enemyHp;     // 1 to 3: the host's Enemy HP
-    std::uint8_t holds;       // bit 0: the Keyblade is out; bit 1: Aero blows around them; bit 2: hovers (flying, swimming)
+    std::uint8_t holds;       // bit 0: the Keyblade is out; bit 1: Aero blows around them; bit 2: hovers (flying, swimming); bit 3: their main menu is open
     std::uint8_t blade;       // which Keyblade they wear, from 1; 0 = none
     char name[21];
     std::uint16_t number;     // of this pose: a gap is a lost one (LinkMeter)
     std::uint32_t echoMs;     // the newest timeMs heard from the other game, 0 = none, and how long ago that was
     std::uint16_t heldMs;
+    std::uint32_t lender;     // the enemy whose motions they have for a moment (kh1_grab.cpp), 0 = none
+    std::uint8_t voice, voiceCount;  // the last line of a fight they said, how many so far (kh1_voice.cpp)
 };
 #pragma pack(pop)
 
@@ -229,12 +243,13 @@ private:
 class StepApart {
 public:
     static constexpr float kClear = 110.0f, kMost = 8.0f;
+    static constexpr float kCloser = 60.0f;  // by a save point: its prompt reaches 50 from its middle
     static constexpr int kFrames = 45, kGuestFirst = 15;
     void Reset() { left_ = 0, wasHere_ = false, inField_ = false; }
     void Alone() { left_ = 0, wasHere_ = false, inField_ = true; }  // in the field, and they aren't here nor on their way
     // side: host 1, friend -1. here = the other one stands in this room at (px, pz).
-    bool Frame(float side, float x, float z, float yaw, bool here, float px, float pz, float* dx, float* dz) {
-        if (!inField_) left_ = kFrames, wait_ = 0, went_ = 0, tx_ = x + std::cos(yaw) * side * kClear / 2, tz_ = z - std::sin(yaw) * side * kClear / 2,
+    bool Frame(float side, float x, float z, float yaw, bool here, float px, float pz, float* dx, float* dz, float clear = kClear) {
+        if (!inField_) left_ = kFrames, wait_ = 0, went_ = 0, tx_ = x + std::cos(yaw) * side * clear / 2, tz_ = z - std::sin(yaw) * side * clear / 2,
                        cx_ = std::cos(yaw) * side, cz_ = -std::sin(yaw) * side;
         else if (here && !wasHere_ && !left_) left_ = kFrames, wait_ = kGuestFirst, went_ = 0, tx_ = x, tz_ = z,
                        cx_ = std::cos(yaw) * side, cz_ = -std::sin(yaw) * side;
@@ -245,15 +260,15 @@ public:
         if (wait_ && wait_--) return false;
         float vx = tx_ - x, vz = tz_ - z;
         if (here) {
-            const float ax = x - px, az = z - pz, d = std::hypot(ax, az), need = (kClear - d) / 2 + 1;
-            if (d >= kClear) return false;
+            const float ax = x - px, az = z - pz, d = std::hypot(ax, az), need = (clear - d) / 2 + 1;
+            if (d >= clear) return false;
             vx = d > 20 ? ax / d * need : cx_ * need;
             vz = d > 20 ? az / d * need : cz_ * need;
         }
         const float n = std::hypot(vx, vz);
         if (n < 2) return false;
         const float f = n > kMost ? kMost / n : 1;
-        if ((went_ += n * f) > kClear) return left_ = 0, false;
+        if ((went_ += n * f) > clear) return left_ = 0, false;
         return *dx = vx * f, *dz = vz * f, true;
     }
 
@@ -270,7 +285,8 @@ inline void GameText(const char* in, std::uint8_t* out, int size) {
         const char c = *in;
         const int code = c == ' ' || c == '_' ? 0x01 : c >= '0' && c <= '9' ? 0x21 + c - '0' : c >= 'A' && c <= 'Z' ? 0x2B + c - 'A'
                        : c >= 'a' && c <= 'z' ? 0x45 + c - 'a' : c == '!' ? 0x5F : c == '?' ? 0x60 : c == '.' ? 0x68 : c == '%' ? 0x62
-                       : c == ',' ? 0x69 : c == ':' ? 0x6B : c == '-' ? 0x6E : c == '\'' ? 0x71 : c == '(' ? 0x76 : c == ')' ? 0x77 : 0;
+                       : c == ',' ? 0x69 : c == ':' ? 0x6B : c == '-' ? 0x6E : c == '\'' ? 0x71 : c == '(' ? 0x74 : c == ')' ? 0x75 : c == '/' ? 0x66
+                       : c == '&' ? 0x61 : c == '+' ? 0x63 : 0;
         if (code) out[n++] = static_cast<std::uint8_t>(code);
     }
     out[n] = 0;

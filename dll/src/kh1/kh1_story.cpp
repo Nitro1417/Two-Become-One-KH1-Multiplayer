@@ -23,9 +23,8 @@ namespace {
 
 using namespace game;
 
-constexpr std::uint32_t kStoryMagic = 0x5331484B;  // "KH1S"
 constexpr int kPart = 1000, kParts = (kStoryBytes + kPart - 1) / kPart;
-constexpr std::uint32_t kRepeatMs = 2000, kEditsMs = 300;
+constexpr std::uint32_t kRepeatMs = 2000, kEditsMs = 300, kStartsMs = 100;
 constexpr std::uint32_t kKindMask = 0x80000000;  // in g_talk: examined (kind 4), else talked to (kind 0)
 constexpr std::uintptr_t kSetPicked[] = {0x17D55C, 0x17D65C};  // the two calls of kSetOf that a room load makes
 
@@ -37,6 +36,7 @@ struct StoryPacket {
     std::uint32_t life;         // the host's playthrough: another one after each load of a save
     std::uint32_t number;       // of the story, or of the edits
     std::uint32_t answered;     // kWhole: the last edits dealt with
+    std::uint8_t calm;          // kWhole: not from the middle of a scene
     std::uint16_t size;
     std::uint8_t data[kPart];
 };
@@ -75,6 +75,9 @@ bool g_fresh = true;                          // a save was loaded since we last
 StoryFriend g_share;                          // friend
 std::uint8_t g_theirs[kStoryBytes], g_coming[kStoryBytes];
 bool g_haveTheirs = false;
+StoryCalm g_calm;                             // ours
+std::uint8_t g_theirCalm[kStoryBytes];        // friend: the host's, the last from outside a scene
+std::uint32_t g_theirCalmLife = 0, g_theirCalmAnswered = 0;
 std::uint32_t g_theirLife = 0, g_theirNumber = 0, g_theirAnswered = 0, g_comingNumber = 0, g_comingLife = 0, g_comingParts = 0;
 std::uint32_t g_ownOk = 0;                    // friend: the playthrough whose story the player agreed to
 bool g_ask = false;
@@ -108,7 +111,7 @@ bool Opening() { return Now(kWorld) == kDive && !Now(kRoom) && Event() == kOpeni
 const Pose* Peer() { return LinkPeerAgeMs() < 2000 ? LinkNewest() : nullptr; }
 
 // Brings both stories together; only at a moment when no script of ours is looking.
-void Settle(const char* when) {
+void Settle(const char* when, bool calm = false) {
     if (!g_on || !InPlay() || OverLoading()) return;
     std::uint8_t story[kStoryBytes];
     Get(story);
@@ -117,16 +120,21 @@ void Settle(const char* when) {
         bool old = false;  // the friend saw something again that our story is past: none of it counts
         for (const StoryEdit& e : g_edits) old |= e.at >= kStoryFar && e.at < kStoryFarEnd && e.is < story[e.at];
         int n = 0;
+        std::uint8_t was[kStoryBytes];
+        std::memcpy(was, story, kStoryBytes);
         for (const StoryEdit& e : g_edits) n += !old && TakeEdit(story, e);
-        if (n) Put(story);
+        if (n) Put(story), DropsLate(was, story);
         Log("story: %d of the other player's %zu changes taken, %s%s", n, g_edits.size(), when, old ? " (an old scene)" : "");
         g_edits.clear();
         g_answered = g_editsNumber;
         return;
     }
-    if (!g_share.On() || !g_haveTheirs) return;
-    if (const int n = g_share.Take(story, g_theirs, g_theirAnswered)) {
+    if (!g_share.On() || !g_haveTheirs || (calm && g_theirCalmLife != g_theirLife)) return;
+    std::uint8_t was[kStoryBytes];
+    std::memcpy(was, story, kStoryBytes);
+    if (const int n = g_share.Take(story, calm ? g_theirCalm : g_theirs, calm ? g_theirCalmAnswered : g_theirAnswered)) {
         Put(story);
+        DropsLate(was, story);
         Log("story: %d bytes from the host, %s", n, when);
     }
 }
@@ -148,11 +156,26 @@ void FollowOwn() {
     }
 }
 
+// Before their round of a match can start here: its enemies' files, which the scene between the rounds would have loaded.
+bool CatchUp(int round, int& loadedFor) {
+    if (round == kMatchWon) return true;  // that very scene: it goes on by itself
+    const int group = FightGroup();
+    if (group <= 0) return !group;
+    if (loadedFor == round) return !(Now(kScriptState) & kGroupLoads);
+    if (Call<int(__fastcall*)(std::uintptr_t)>(kFilesBusy)(0)) return false;
+    Call<void(__fastcall*)()>(kFreeFiles)();
+    Write<std::uint32_t>(Exe() + kScriptState, Now(kScriptState) | kGroupLoads);
+    Call<void(__fastcall*)(int, std::uintptr_t)>(kLoadGroup)(group, Exe() + kGroupLoaded.at);
+    loadedFor = round;
+    Log("story: the enemies of round %d (group %d) load", round, group);
+    return false;
+}
+
 bool Holds() {
     const Pose* peer = Peer();
     const int id = SceneId();
     if (!g_on || !id) return false;
-    const bool wait = g_scene.Holds(id, g_together, peer ? peer->event : 0, peer ? peer->eventPlaces : 0, GetTickCount());
+    const bool wait = g_scene.Holds(id, g_together, peer ? peer->event : 0, peer ? peer->eventPlaces : 0, GetTickCount(), id == kMatchWon);
     if (g_waits && !wait) Log("story: scene %d goes on (waited %u ms)", id, g_scene.LastHeldMs());
     return g_waits = wait;
 }
@@ -170,6 +193,7 @@ std::uint64_t __fastcall HookRun() {
     const int start = g_scene.Frame(id, g_together, theirs, peer ? peer->eventCount : 0);
     const bool free = !id && !Now(kEventLoading) && !(Now(kInCutscene) & (kEventBit | 4)) && !(Now(kScriptMore) & 0x3000) &&
                       !Now(kLoading) && !Now(kMenuOpen);
+    if (start && start <= SceneShare::kTalk && free) Settle("before their scene", true);
     if (start == SceneShare::kTalk && free) {
         g_trigger(static_cast<std::int32_t>(peer->talk & ~kKindMask), peer->talk & kKindMask ? 4 : 0, nullptr);
         g_scene.Started(start, true, peer->eventCount);
@@ -181,6 +205,20 @@ std::uint64_t __fastcall HookRun() {
         Call<StartFn>(kStartEvent)(Read<void*>(Exe() + kRoomScript), start);
         if (peer->talk) Write<std::uint32_t>(Exe() + kScriptMore, Now(kScriptMore) | kStartedAt);
         g_forThem = false;
+        return 0;
+    }
+    // A match in the arena is one program per round. Whoever comes to one that goes on begins with the first round, whose enemies
+    // aren't there any more: straight to the round the other player is in.
+    static int other = 0, loadedFor = 0;
+    const bool behind = g_together && FightFollows() && InMatch() && peer && (peer->field || theirs == kMatchWon) && theirs &&
+                        theirs < kMatchLeft && theirs != Event();
+    other = behind ? other + 1 : 0;
+    if (!behind) loadedFor = 0;
+    if (other > 2 * SceneShare::kGraceFrames && CatchUp(theirs, loadedFor)) {
+        Log("story: they are in %d of this match, not in %d", theirs, Event());
+        other = 0;
+        g_start(Read<void*>(Exe() + kRoomScript), theirs);
+        g_scene.Started(theirs, true, peer->eventCount);
         return 0;
     }
     const bool ends = Event() && Now(kEventThread + kThreadFlags) & kThreadOver;
@@ -210,6 +248,7 @@ void __fastcall HookStart(void* script, std::int32_t number) {
     if (!g_on || !number || before == number) return;
     const Pose* peer = Peer();
     if (!before) g_scene.Started(number, g_forThem, peer ? peer->eventCount : 0);
+    else g_scene.Follows(number);
     g_scenePlace = Now(kWorld) << 8 | Now(kRoom);
     Log("story: scene %d of world %u room %u set %u starts%s", number, Now(kWorld), Now(kRoom), Now(kRoomSet),
         g_forThem ? " with the other player's" : "");
@@ -236,9 +275,16 @@ std::int32_t __fastcall HookSetOf(std::int32_t world, std::int32_t room) {
 }
 
 void Send(std::uint8_t kind, int part, std::uint32_t life, std::uint32_t number, const void* data, int size) {
-    StoryPacket p {kStoryMagic, kVersion, kind, static_cast<std::uint8_t>(part), life, number, g_answered, static_cast<std::uint16_t>(size)};
+    StoryPacket p {kStoryMagic, kVersion, kind, static_cast<std::uint8_t>(part), life, number, g_answered, g_calm.Calm(), static_cast<std::uint16_t>(size)};
     std::memcpy(p.data, data, size);
     LinkSend(&p, kHead + size);
+}
+
+// Our story as it goes out now; see StoryCalm.
+const std::uint8_t* CalmFrame(std::uint32_t nowMs) {
+    static std::uint8_t story[kStoryBytes];
+    Get(story);
+    return g_calm.Frame(story, Event() || Now(kInCutscene) & kEventBit, Now(kLoading) != 0, nowMs);
 }
 
 void HostFrame(std::uint32_t nowMs) {
@@ -246,15 +292,15 @@ void HostFrame(std::uint32_t nowMs) {
     if (OverLoading()) return;
     if (Now(kWorld) == kDive) return;
     if (g_fresh) g_life = nowMs | 1, g_number = 0, g_fresh = false, g_edits.clear();
-    if (!Peer() || nowMs - g_sentAt < kEditsMs) return;
+    const std::uint8_t* story = CalmFrame(nowMs);
+    if (!Peer() || nowMs - g_sentAt < (g_calm.Starts() ? kStartsMs : kEditsMs)) return;
     static std::uint32_t answered = 0;
-    std::uint8_t story[kStoryBytes];
-    Get(story);
-    const bool changed = !g_number || answered != g_answered || std::memcmp(story, g_sent, kStoryBytes) != 0;
+    static bool calm = false;
+    const bool changed = !g_number || calm != g_calm.Calm() || answered != g_answered || std::memcmp(story, g_sent, kStoryBytes) != 0;
     if (!changed && nowMs - g_sentAt < kRepeatMs) return;
     if (changed) ++g_number;
     std::memcpy(g_sent, story, kStoryBytes);
-    answered = g_answered;
+    answered = g_answered, calm = g_calm.Calm();
     g_sentAt = nowMs;
     for (int i = 0; i < kParts; ++i) Send(kWhole, i, g_life, g_number, story + i * kPart, (std::min)(kPart, kStoryBytes - i * kPart));
 }
@@ -262,8 +308,7 @@ void HostFrame(std::uint32_t nowMs) {
 void FriendFrame(std::uint32_t nowMs) {
     if (!InPlay() || Now(kWorld) == kDive || InDive(Peer())) return g_share.Off(), void(g_ask = false);
     if (!g_haveTheirs || !Peer() || OverLoading()) return void(g_ask = false);
-    std::uint8_t story[kStoryBytes];
-    Get(story);
+    const std::uint8_t* story = CalmFrame(nowMs);
     static std::uint32_t life = 0;
     if (life != g_theirLife) g_share.Off(), life = g_theirLife;
     if (!g_share.On()) {
@@ -272,7 +317,7 @@ void FriendFrame(std::uint32_t nowMs) {
         g_share.Begin(story);
         Log("story: the host's from here on");
     }
-    if (Event() || Now(kLoading) || Now(kInCutscene) & kEventBit || nowMs - g_sentAt < kEditsMs) return;
+    if (Now(kLoading) || !g_calm.Calm() || nowMs - g_sentAt < (g_calm.Starts() ? kStartsMs : kEditsMs)) return;
     const auto& edits = g_share.Edits(story);
     if (edits.empty()) return;
     static std::uint32_t told = 0;
@@ -303,7 +348,9 @@ void LogChanges(const Pose& mine) {
 
 }  // namespace
 
-bool InScene() { return SceneId() != 0; }
+bool SceneTogether() { return g_on && g_together && InScene() && SceneId() != SceneShare::kTalk; }
+bool InMatch() { return g_on && Event() && (Now(kInCutscene) & (kMatchBits | kEventBit)) == kMatchBits; }
+bool InScene() { return SceneId() != 0 && !InMatch(); }
 
 void StoryInit(bool solo) {
     g_log = GetEnvironmentVariableA("KH1COOP_STORY_LOG", nullptr, 0) != 0;
@@ -330,6 +377,8 @@ void StoryLoaded() {
     g_share.Off(), g_edits.clear();
     g_haveTheirs = g_ask = false, g_comingParts = 0;  // friend: what we know may be the host's from before its own load
     g_fresh = true;
+    g_calm.Forget();
+    DropsLoaded();
     Log("story: another save");
 }
 
@@ -338,6 +387,7 @@ void StoryForget() {
     g_haveTheirs = g_ask = g_together = false;
     g_comingParts = 0, g_withThem = g_skipNow = 0;
     g_fresh = true;  // the next co-op game is another playthrough
+    g_calm.Forget();
 }
 
 void StoryFrame(const Pose& mine, std::uint32_t nowMs) {
@@ -345,6 +395,7 @@ void StoryFrame(const Pose& mine, std::uint32_t nowMs) {
     if (!g_on) return;
     if (!InPlay()) g_lastWorld = -1;
     else if (mine.flags & kInRoom) g_lastWorld = mine.world;
+    if (Now(kAppMode) == kModeTitle) DropsLoaded();
     const Pose* peer = Peer();
     g_together = peer && peer->flags & kInRoom && mine.flags & kInRoom && peer->world == mine.world && peer->room == mine.room &&
                  peer->set == mine.set && mine.world != kDive;
@@ -369,7 +420,7 @@ void StoryHeard(const void* data, int len) {
     std::memcpy(&p, data, len);
     if (p.magic != kStoryMagic || p.version != kVersion || p.size != len - kHead) return;
     if (p.kind == kEdits && LinkHost()) {
-        if (p.life != g_life || p.number == g_answered || !g_edits.empty() || p.size % sizeof(StoryEdit)) return;
+        if (p.life != g_life || p.number == g_answered || (!g_edits.empty() && p.number == g_editsNumber) || p.size % sizeof(StoryEdit)) return;
         g_edits.resize(p.size / sizeof(StoryEdit));
         std::memcpy(g_edits.data(), p.data, p.size);
         g_editsNumber = p.number;
@@ -382,6 +433,7 @@ void StoryHeard(const void* data, int len) {
         std::memcpy(g_theirs, g_coming, kStoryBytes);
         g_haveTheirs = true;
         g_theirLife = p.life, g_theirNumber = p.number, g_theirAnswered = p.answered;
+        if (p.calm) std::memcpy(g_theirCalm, g_theirs, kStoryBytes), g_theirCalmLife = p.life, g_theirCalmAnswered = p.answered;
     }
 }
 

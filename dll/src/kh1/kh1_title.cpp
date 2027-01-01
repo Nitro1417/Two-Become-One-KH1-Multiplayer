@@ -1,6 +1,7 @@
 // Co-op on the title screen, as in the KH2 mod (its title_menu.cpp and new_game_menu.cpp): NEW GAME / LOAD / LOAD (CO-OP) /
 // BACK. LOAD is the player's own Steam save and co-op is off then; LOAD (CO-OP) lists the co-op saves. NEW GAME asks first:
-// Single Player or Co-op, and a co-op game starts for both players at once, with the host's difficulty.
+// Single Player or Co-op, and a co-op game starts for both players at once, with the host's difficulty. Both the question and
+// the wait are in the game's own NEW GAME window: it goes from page to page by a step number, and has two steps with no page.
 //
 // The game's title is one function with a step number (kTitleStep). It has a fourth row already, THEATER, there once the game
 // has been finished: we have it always, and it is ours. Its picture comes from the HD files by name; ours goes to the card
@@ -24,17 +25,23 @@ using StepFn = std::int64_t(__fastcall*)(std::uintptr_t);
 using UploadFn = void(__fastcall*)(std::uintptr_t);
 using SwappedFn = bool(__fastcall*)();
 using SoundFn = void(__fastcall*)(int);
+using PageFn = std::uintptr_t(__fastcall*)(std::uintptr_t);
+using ButtonFn = std::uintptr_t(__fastcall*)(std::uintptr_t, int, int, int, int, int, int, std::uintptr_t, int);
+using SparkleFn = void(__fastcall*)(int, int, int);
 StepFn g_step = nullptr;
 UploadFn g_upload = nullptr;
+PageFn g_window = nullptr, g_twoPage = nullptr;
+ButtonFn g_button = nullptr;
+SparkleFn g_sparkle = nullptr;
 
 enum Row { kNewGame, kLoad, kLoadCoop, kBack };
 constexpr std::uint32_t kPadTriangle = 0x1000, kPadUp2 = 0x10000000, kPadDown2 = 0x40000000;  // the stick, as a button
-constexpr std::uint8_t kProudGives = 0x40;  // an ability Sora has from the start in Proud
-
 bool g_coop = true;  // PLAY and Join Game mean co-op, until a row says otherwise
 bool g_asking = false, g_broken = false;
 int g_choice = 1;
-bool g_waiting = false;
+bool g_waiting = false, g_style = false;  // the window: held after its Yes; on our own page
+bool g_started = false;                   // on the way into the game: still ready, or the other one waits again
+std::uintptr_t g_stylePage = 0;
 StartTogether g_start;
 StartTogether::State g_theirs = StartTogether::kNotReady;
 int g_theirDifficulty = 0;
@@ -56,44 +63,24 @@ bool Choose(bool coop) {
     return true;
 }
 
-void TakeProudBack() {  // it is the last one they have
-    const std::uintptr_t list = Read<std::uintptr_t>(Exe() + kCharacters) + kAbilities;
-    for (int i = kAbilitiesMost - 1; i >= 0; --i) {
-        const auto has = Read<std::uint8_t>(list + i);
-        if (has == (kProudGives | 0x80)) Write<std::uint8_t>(list + i, 0);
-        if (has) return;
-    }
-}
-
-// The host's difficulty counts for both. The game has given what Proud gives by the time it asks nothing more.
+// The host's difficulty counts for both. Before the window's last step, which gives what Proud gives.
 void TakeDifficulty() {
     const std::uintptr_t at = Difficulty();
     const int is = at ? Read<std::int32_t>(at) : 0;
     if (!at || LinkHost() || is == g_theirDifficulty) return;
     Write<std::int32_t>(at, g_theirDifficulty);
     Log("title: the host's difficulty: %d instead of %d", g_theirDifficulty, is);
-    if (g_theirDifficulty == 2) return Call<void(__fastcall*)(int, int)>(kGiveAbility)(kProudGives, 0);
-    if (is == 2) TakeProudBack();
 }
 
-// NEW GAME's question. True: the press goes on to the game.
-bool Ask(std::uint32_t pressed) {
-    const std::uint32_t confirm = Confirm();
-    if (pressed & (kPadUp | kPadUp2 | kPadDown | kPadDown2)) g_choice ^= 1, Call<SoundFn>(kMenuSound)(0x1D);
-    if (pressed & confirm) {
-        if (!Choose(g_choice == 1)) return g_broken = true, false;
-        return g_asking = false, true;
-    }
-    if (pressed & (confirm ^ 0x6000)) g_asking = false;
-    return false;
-}
+int NewStep() { return Read<std::int32_t>(Exe() + kNewGameStep); }
+void GoTo(int step, int from) { Write<std::int32_t>(Exe() + kNewGameStep, step), Write<std::int32_t>(Exe() + kNewGameBefore, from); }
 
-// "Yes" to a new game: the game would start it now. While we wait it thinks its window is still closing.
+// "Yes" to a new game: held until the other player has said it too. True: still waiting.
 bool Hold(std::uint32_t pressed) {
     const bool there = LinkPeerAgeMs() < 2000;
     const bool go = (g_start.Frame(true, there, g_theirs) && g_start.Shown(g_theirs, GetTickCount())) || pressed & kPadTriangle;
-    if (!g_waiting) Log("title: ready; waiting for the other player");
-    g_waiting = !go;
+    if (!g_waiting && !go) Log("title: ready; waiting for the other player"), Call<SoundFn>(kSparkleOff)(16);
+    g_waiting = !go, g_started = go;
     if (go) {
         if (there && g_theirs >= StartTogether::kBoth) TakeDifficulty();
         FightForget(), DropsForget();  // what the last game still owed isn't this one's
@@ -102,11 +89,74 @@ bool Hold(std::uint32_t pressed) {
     }
     if (pressed & (Confirm() ^ 0x6000) && g_start.MayGoBack()) {
         g_waiting = false;
-        if (Difficulty() && Read<std::int32_t>(Difficulty()) == 2) TakeProudBack();  // the next Yes gives it, if it is Proud again
-        Write<std::int32_t>(Exe() + kTitleState, kTitleMenu);
-        Log("title: back to the menu");
+        GoTo(6, 7);
+        Call<SoundFn>(kSparkleOn)(16);
+        Call<SoundFn>(kMenuSound)(3);
+        Log("title: back to its question");
     }
-    return true;
+    return g_waiting;
+}
+
+// The window as its pages draw it, with what we wait for in it.
+void DrawWait(std::uintptr_t window) {
+    constexpr std::uint32_t kEdge = 0x80C2726E;
+    constexpr int kX = -0x45, kWide = 0x28A;
+    Call<void(__fastcall*)(std::uintptr_t, int, int, int, int, int, int, std::uintptr_t, int)>(kMenuButton)(window, 2, 2, 11, 0x51, 0x7A, 0x48, Exe() + kLabelLook, kNewGameWord);
+    const auto line = Call<void(__fastcall*)(std::uintptr_t, int, int, int, std::uint32_t, std::uint32_t)>(kMenuLine);
+    line(window, kX, 0x70, kWide, kEdge, kEdge);
+    Call<void(__fastcall*)(std::uintptr_t, int, int, int, int, std::uint32_t)>(kMenuShade)(window, kX, 0x72, kWide, 0x9C, 0x40000000);
+    line(window, kX, 0x10E, kWide, kEdge, kEdge);
+    if (Screen s; TitleWaits(&s)) ScreenDrawLines(s, WaitLines(152));
+}
+
+std::uintptr_t __fastcall HookWindow(std::uintptr_t window) {
+    const bool free = Call<std::uint32_t(__fastcall*)(std::uintptr_t)>(kWidgetFree)(window) != 0;
+    if (g_style && NewStep() == 1) GoTo(3, 1);  // our page comes first, on the one with two buttons
+    // Back from the difficulty closes the window: to our page instead. (Not in that page's own code: the Critical mode mod wants it untouched.)
+    if (!g_style && free && NewStep() == 0 && Read<std::int32_t>(Exe() + kNewGameBefore) == 1) g_style = true, g_stylePage = 0, GoTo(3, 4);
+    if (NewStep() != 7 || !free || !g_coop || !Hold(Now(kPressed))) return g_window(window);
+    GoTo(5, 7);  // no page
+    const auto r = g_window(window);
+    GoTo(7, 6);
+    DrawWait(window);
+    return r;
+}
+
+std::uintptr_t __fastcall HookTwoPage(std::uintptr_t page) {
+    const auto settings = Read<std::uintptr_t>(Exe() + kSettings);
+    if (!g_style || !settings) return g_twoPage(page);
+    if (page != g_stylePage) g_stylePage = page, Write<std::int16_t>(page + kPagePicked, static_cast<std::int16_t>(g_choice * 16));
+    const auto vibration = Read<std::int32_t>(settings + kSetVibration);
+    const auto r = g_twoPage(page);
+    const int picked = Read<std::int32_t>(settings + kSetVibration), step = NewStep();
+    Write(settings + kSetVibration, vibration);
+    if (step == 3) return r;
+    g_stylePage = 0;
+    if (step != 6) {  // back: the window closes
+        g_style = false;
+        GoTo(0, 3);
+    } else if (Choose((g_choice = picked) == 1)) {
+        g_style = g_broken = false;
+        GoTo(1, 0);
+    } else {
+        g_broken = true;
+        GoTo(3, 1);
+    }
+    return r;
+}
+
+// "Single Player" needs more room than "On": its buttons are wider while our page is drawn.
+constexpr int kButtonAt[2] = {0x7C, 0x104}, kButtonWide = 0x80;
+int ButtonOf(int text) { return !g_style || !g_stylePage ? -1 : text == kOnWord ? 0 : text == kOffWord ? 1 : -1; }
+
+std::uintptr_t __fastcall HookButton(std::uintptr_t page, int a, int b, int x, int y, int wide, int textX, std::uintptr_t look, int text) {
+    if (const int i = ButtonOf(text); i >= 0) x = kButtonAt[i], wide = kButtonWide, textX = x + wide / 2;
+    return g_button(page, a, b, x, y, wide, textX, look, text);
+}
+
+void __fastcall HookSparkle(int how, int x, int y) {
+    if (g_style && g_stylePage) x += Read<std::int16_t>(g_stylePage + kPagePicked) * (kButtonAt[1] - kButtonAt[0] - 0x60) / 16;
+    g_sparkle(how, x, y);
 }
 
 // Straight to the menu when the game starts, as in the KH2 mod. Everything is loaded as ever, only not shown for its time.
@@ -135,28 +185,22 @@ std::int64_t __fastcall HookStep(std::uintptr_t task) {
     }
     if (state != kTitleMenu) g_asking = false;
     if (state != kTitleNewGame) g_waiting = false;
+    if (state == kTitleMenu) g_style = g_started = false;
     if (!g_waiting) g_start.Frame(false, false, g_theirs);
 
-    if (state == kTitleNewGame && g_coop && !Now(kMenuWindow) && Now(kNewGameYes) == 1 && Hold(pressed)) {
-        if (!g_waiting) return g_step(task);
-        Write<std::uint32_t>(Exe() + kMenuWindow, 1);
-        const std::int64_t r = g_step(task);
-        Write<std::uint32_t>(Exe() + kMenuWindow, 0);
-        return r;
-    }
     if (state != kTitleMenu || Now(kTitleFade) != 0x80) return g_step(task);
     const bool confirmed = pressed & Confirm();
     if (g_asking) {
-        const bool on = Ask(pressed);
+        if (pressed & 0x6000) g_asking = false;  // "the co-op saves can't be used" was read
         Write<std::int32_t>(Exe() + kTitleIdle, kTitleIdleFrom);  // or the opening movie comes
-        Write<std::uint32_t>(Exe() + kPressed, on ? Confirm() : 0);
+        Write<std::uint32_t>(Exe() + kPressed, 0);
         const std::int64_t r = g_step(task);
         Write(Exe() + kPressed, pressed);
         return r;
     }
     if (confirmed && row == kNewGame) {
-        g_asking = true, g_broken = false, g_choice = g_coop ? 1 : 0;
-        Call<SoundFn>(kMenuSound)(2);
+        g_style = true, g_stylePage = 0, g_broken = false, g_choice = g_coop ? 1 : 0;
+        return g_step(task);
     } else if (confirmed && row == kLoadCoop) {
         if (!Choose(true)) g_asking = g_broken = true, g_choice = 1;
     } else {
@@ -191,7 +235,11 @@ void __fastcall HookUpload(std::uintptr_t tex) {
 bool CoopOn() { return g_coop; }
 
 void TitleInit() {
-    if (!Hook(kUploadTitle, reinterpret_cast<void*>(&HookUpload), reinterpret_cast<void**>(&g_upload)) ||
+    if (!Hook(kTwoPage, reinterpret_cast<void*>(&HookTwoPage), reinterpret_cast<void**>(&g_twoPage)) ||
+        !Hook(kMenuButton, reinterpret_cast<void*>(&HookButton), reinterpret_cast<void**>(&g_button)) ||
+        !Hook(kMenuSparkle, reinterpret_cast<void*>(&HookSparkle), reinterpret_cast<void**>(&g_sparkle)) ||
+        !Hook(kNewGameWindow, reinterpret_cast<void*>(&HookWindow), reinterpret_cast<void**>(&g_window)) ||
+        !Hook(kUploadTitle, reinterpret_cast<void*>(&HookUpload), reinterpret_cast<void**>(&g_upload)) ||
         !Hook(kTitleStep, reinterpret_cast<void*>(&HookStep), reinterpret_cast<void**>(&g_step)))
         Log("title: no co-op rows: this session is co-op, with the co-op saves");
 }
@@ -203,7 +251,7 @@ void TitleFrame(std::uint32_t nowMs) {
     if (!g_coop || nowMs - told < (playing ? 500u : 100u)) return;
     told = nowMs;
     const std::uintptr_t at = Difficulty();
-    const StartPacket p {kStartMagic, kVersion, static_cast<std::uint8_t>(playing ? StartTogether::kPlaying : g_start.Now()),
+    const StartPacket p {kStartMagic, kVersion, static_cast<std::uint8_t>(playing ? StartTogether::kPlaying : g_started ? StartTogether::kBoth : g_start.Now()),
                          static_cast<std::uint8_t>(at ? std::clamp(Read<std::int32_t>(at), 0, 2) : 0)};
     LinkSend(&p, sizeof(p));
 }
@@ -214,22 +262,36 @@ bool TitleHeard(const void* data, int len) {
     std::memcpy(&p, data, sizeof(p));
     if (p.magic != kStartMagic) return false;
     if (p.version != kVersion || p.state > StartTogether::kPlaying || p.difficulty > 2) return true;
+    if (p.state != g_theirs) Log("title: the other player: %s", p.state == StartTogether::kPlaying ? "playing" : p.state == StartTogether::kBoth ? "ready, and knows we are" : p.state == StartTogether::kReady ? "ready" : "not ready");
     g_theirs = static_cast<StartTogether::State>(p.state);
     g_theirDifficulty = p.difficulty;
     return true;
 }
 
+// Our page is the vibration's with other words: its question, with the yellow line under it, and its two buttons.
+const std::uint8_t* TitleText(int id) {
+    if (!g_style || (id != kVibrationWords && id != kOnWord && id != kOffWord)) return nullptr;
+    static std::uint8_t text[128];
+    if (id != kVibrationWords) return GameText(id == kOnWord ? "Single Player" : "Co-op", text, sizeof(text)), text;
+    constexpr std::uint8_t kUp[] = {0x0E, 0xD8, 0xFF}, kUnder[] = {2, 2, 0x0E, 0x3A, 0, 0x08, 0xFA, 0xE6, 0, 0x80, 0x0C, 0x14};  // the game's own
+    std::uint8_t* at = std::copy(std::begin(kUp), std::end(kUp), text);
+    GameText("Select play style.", at, 32);
+    at = std::copy(std::begin(kUnder), std::end(kUnder), at + std::strlen(reinterpret_cast<char*>(at)));
+    GameText(g_broken ? "(The co-op saves can't be used: see the log.)" : "(Co-op starts once both of you are ready.)", at, 64);
+    return text;
+}
+
 bool TitleScreen(Screen* s) {
-    if (Now(kAppMode) != kModeTitle || (!g_asking && !g_waiting)) return false;
-    if (g_asking) {
-        s->kind = Screen::kAsk;
-        s->selected = g_choice;
-        wcscpy_s(s->title, L"New Game");
-        wcscpy_s(s->line, g_broken ? L"The co-op saves can't be used: see the log" : L"Select play style.");
-        wcscpy_s(s->items[0], L"Single Player");
-        wcscpy_s(s->items[1], L"Co-op");
-        return true;
-    }
+    if (Now(kAppMode) != kModeTitle || !g_asking) return false;
+    s->kind = Screen::kAsk;
+    wcscpy_s(s->title, L"LOAD (CO-OP)");
+    wcscpy_s(s->line, L"The co-op saves can't be used: see the log");
+    wcscpy_s(s->items[0], L"Back");
+    return true;
+}
+
+bool TitleWaits(Screen* s) {
+    if (Now(kAppMode) != kModeTitle || !g_waiting) return false;
     s->kind = Screen::kWait;
     const bool there = LinkPeerAgeMs() < 2000;
     if (g_start.Both()) return std::swprintf(s->title, 80, L"New Game (2/2)"), std::swprintf(s->line, 80, L"Here you go, together"), true;

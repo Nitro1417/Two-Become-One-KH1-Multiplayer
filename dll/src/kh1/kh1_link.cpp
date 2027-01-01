@@ -67,7 +67,7 @@ void OnHello(const key::Hello& h, const sockaddr_in& from) {
 void OnPose(const char* data, int len, std::uint32_t nowMs) {
     if (g_off) return;
     Pose p;
-    if (len >= 4 && std::memcmp(data, &kPoseMagic, 4) != 0) return void(TitleHeard(data, len) || OverHeard(data, len) || FightHeard(data, len) || LimitHeard(data, len) || SummonHeard(data, len) || GearHeard(data, len) || (StoryHeard(data, len), true));
+    if (len >= 4 && std::memcmp(data, &kPoseMagic, 4) != 0) return void(TitleHeard(data, len) || OverHeard(data, len) || FightHeard(data, len) || LimitHeard(data, len) || SummonHeard(data, len) || GearHeard(data, len) || MenuHeard(data, len) || GummiHeard(data, len) || (StoryHeard(data, len), true));
     if (len != sizeof(p)) {
         return Once(0, "the other game has another version of the mod (or is KH2): update both");
     }

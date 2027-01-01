@@ -56,6 +56,7 @@ enum Leaves : std::uint8_t {  // how the other game's copy goes
     kBreaks, kLightBreaks,     // pots: the light kind is just taken away
     kFades, kIsTaken,          // things that hand over their item themselves, when hit or when Sora comes near
     kOfScript,                 // none: a room's script put it out, Broken::thing is its instruction
+    kEmpty,                    // a thing with nothing in it, like the arena's barrels: it only goes
 };
 constexpr std::uint8_t kFromRow = 3;
 enum ChestKind : std::uint8_t { kChestItem = 0, kChestGummi = 1, kChestMunny = 3, kChestReward = 7 };
@@ -79,7 +80,7 @@ inline bool Valid(const ChestOpened& c) {
     return (c.kind == kChestMunny && c.what <= 10000) || (c.kind == kChestReward && c.what < 0x400);
 }
 
-inline bool Valid(const Broken& b) { return Valid(b.drop) && b.drop.mode == kFromRow && b.thing && b.how <= kOfScript; }
+inline bool Valid(const Broken& b) { return Valid(b.drop) && b.drop.mode == kFromRow && b.thing && b.how <= kEmpty; }
 inline bool Valid(const Given& g) {
     if (!g.count) return false;
     if (g.kind == kChestItem) return g.what && g.what <= kLastItem && g.count >= -99 && g.count <= 99;
@@ -137,28 +138,37 @@ class SceneGifts {
 public:
     static constexpr std::uint32_t kCrossingMs = 5000;  // both gave it before either had heard of the other's
     static constexpr std::uint32_t kOursMayComeMs = 3000, kStoryComesMs = 10000;
+    static constexpr std::uint32_t kStillThereMs = 180000;  // so long after its gift came with the story a scene can still be running
     enum Way { kGiveAndTell, kGive, kNothing };
 
     Way Ours(Given& g, std::uint32_t now) {  // sets g.again
-        if (Remove(waiting_, g, now, ~0u)) return Add(since_, g, now), kGive;
+        if (Same(late_, g, now, kStillThereMs)) return Add(kept_, g, now), kNothing;
+        if (Remove(waiting_, g, now, ~0u)) return Add(since_, g, now), Add(had_, g, now), kGive;
         if (Remove(paid_, g, now, ~0u)) return Add(kept_, g, now), kNothing;
         g.again = Remove(again_, g, now, ~0u);
-        Add(ours_, g, now), Add(since_, g, now);
+        Add(ours_, g, now), Add(since_, g, now), Add(had_, g, now);
         return kGiveAndTell;
     }
     void Theirs(const Given& g, std::uint32_t now) {
         if (Remove(ours_, g, now, kCrossingMs)) return;
         if (g.again && !Remove(again_, g, now, ~0u)) return;  // we have it from the first time
+        if (Same(late_, g, now, kStillThereMs)) return;
         Add(waiting_, g, now);
+    }
+    // The story that came over says that our player should have it (kh1_late.hpp). False: they have, or it is on its way.
+    bool Late(const Given& g, std::uint32_t now) {
+        if (Same(had_, g, now, ~0u) || Same(waiting_, g, now, ~0u, false)) return false;
+        return Add(late_, g, now), true;
     }
     // The game copies the save as a room is entered, and Continue puts that back: what our own scripts gave since is gone, and
     // comes once more with the scene. What came from the other player stays (kh1_copy.hpp).
     void Copied() { since_.clear(), kept_.clear(); }
     void Continued(std::uint32_t now) {
-        for (const One& o : since_) Add(again_, o.gift, now);
+        for (const One& o : since_) Add(again_, o.gift, now), Same(had_, o.gift, now, ~0u);
         for (const One& o : kept_) Add(paid_, o.gift, now);
         Copied();
     }
+    void Loaded() { had_.clear(), late_.clear(); }  // another save
     // Asked each frame. free: our player walks around, no script has them. True: *g is to be paid now.
     bool Pay(int place, bool free, std::uint32_t now, Given* g) {
         if (place != place_) {
@@ -171,12 +181,12 @@ public:
             const One o = waiting_[i];
             if (o.gift.place == place && (now - o.at < kOursMayComeMs || now - freeAt_ < kOursMayComeMs)) continue;
             waiting_.erase(waiting_.begin() + i);
-            Add(paid_, o.gift, now);
+            Add(paid_, o.gift, now), Add(had_, o.gift, now);
             return *g = o.gift, true;
         }
         return false;
     }
-    void Clear() { ours_.clear(), waiting_.clear(), paid_.clear(), again_.clear(), Copied(); }
+    void Clear() { ours_.clear(), waiting_.clear(), paid_.clear(), again_.clear(), had_.clear(), late_.clear(), Copied(); }
 
 private:
     struct One {
@@ -185,8 +195,16 @@ private:
     };
     using List = std::deque<One>;
     static void Add(List& l, const Given& g, std::uint32_t now) {
-        if (l.size() >= 64) l.pop_front();
+        if (l.size() >= 256) l.pop_front();
         l.push_back({g, now});
+    }
+    static bool Same(List& l, const Given& g, std::uint32_t now, std::uint32_t within, bool out = true) {  // in any room of that world
+        for (std::size_t i = 0; i < l.size(); ++i)
+            if (const Given& o = l[i].gift; o.kind == g.kind && o.what == g.what && (o.count < 0) == (g.count < 0) && (!g.place || o.place >> 8 == g.place >> 8) && now - l[i].at <= within) {
+                if (out) l.erase(l.begin() + i);
+                return true;
+            }
+        return false;
     }
     static bool Remove(List& l, const Given& g, std::uint32_t now, std::uint32_t within) {
         for (std::size_t i = 0; i < l.size(); ++i)
@@ -194,6 +212,7 @@ private:
         return false;
     }
     List ours_, waiting_, paid_;
+    List had_, late_;  // all that came with its scene; what came with the story instead, its scene may still be running there
     List since_, kept_, again_;  // since the room was entered: had by our own script, not given as we had it; taken back by a Continue
     int place_ = -1;
     std::uint32_t freeAt_ = 0;
@@ -296,7 +315,7 @@ inline bool FoundBy(const std::uint8_t* item, const std::uint8_t* whole, std::ui
         while (*s && n < size - 1) out[n++] = *s++;
         return !*s;
     };
-    static constexpr std::uint8_t kOpen[] = {0x01, 0x76, 0}, kClose[] = {0x77, 0};
+    static constexpr std::uint8_t kOpen[] = {0x01, 0x74, 0}, kClose[] = {0x75, 0};
     const bool all = put(item) && put(kOpen) && *name && put(name) && put(kClose);
     out[n] = 0;
     return all;

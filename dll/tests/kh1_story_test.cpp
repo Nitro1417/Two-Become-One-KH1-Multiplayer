@@ -1,11 +1,16 @@
 // The rules of kh1_story.hpp: scenes that run in both games, one story for two saves.
+#include <vector>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 
 #include "../src/kh1/kh1_copy.hpp"
+#include "../src/kh1/kh1_gummi.hpp"
 #include "../src/kh1/kh1_story.hpp"
+#include "../src/kh1/kh1_tag.hpp"
+#include "../src/kh1/kh1_twin.hpp"
+#include "../src/kh1/kh1_voice.hpp"
 
 using namespace kh1coop;
 
@@ -13,6 +18,85 @@ int g_failures = 0;
 void Check(bool ok, const char* what) {
     std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
     g_failures += !ok;
+}
+
+// The arena: one round's program ends in the scene between the rounds, and that in the next round.
+void Rounds() {
+    SceneShare a, b;
+    a.Started(1, false, 0), b.Started(1, false, 0);
+    Check(!b.Holds(1, true, 1, 1, 0), "a round's start: they are there already");
+    Check(a.Holds(1, true, 1, 0, 0) && !a.Holds(1, true, 1, 1, 16), "and who is first waits");
+    b.Follows(20);
+    Check(b.Holds(20, true, 1, 1, 100, true) && b.Holds(20, true, 1, 1, 5000, true), "their round goes on: ours waits in the scene after it");
+    a.Follows(20);
+    Check(b.Holds(20, true, 20, a.places, 5100, true), "and for them to come to its end");
+    Check(!a.Holds(20, true, 20, b.places, 9000, true) && !b.Holds(20, true, 20, a.places, 9000, true), "then both go on");
+    SceneShare c;
+    c.Started(20, true, 0), c.Holds(20, true, 0, 0, 0), a.Follows(2), c.Follows(2);
+    Check(!a.Holds(2, true, 2, 1, 9100) && !c.Holds(2, true, 2, a.places, 9100), "whatever way each came to a scene, its places count anew");
+}
+
+void Tag() {
+    bool apart = true, whole = true;
+    for (const TagFont::Glyph& g : TagFont::kGlyphs) {
+        int rows = 0;
+        for (int i = 0; i < 100; ++i) {
+            const auto r = TagFont::At(g, (i + 0.5f) / 100);
+            rows += r.count > 0;
+            for (int k = 0; k < r.count; ++k) apart &= r.piece[k].left >= 0 && r.piece[k].right <= g.wide + 0.001f && (k == 0 || r.piece[k].left > r.piece[k - 1].right);
+        }
+        whole &= g.letter == ' ' ? rows == 0 : rows >= 20;
+    }
+    Check(apart && whole, "the slanted letters: each one there, in its own width, nothing twice");
+    Check(TagFont::Knows("Nitro_1417") && TagFont::Knows("Co op") && !TagFont::Knows("J\xF6rg") && !TagFont::Knows("") && TagFont::Wide("ab") > TagFont::Wide("a"), "which names they can write");
+    Check(std::fabs(LettersY(137, 1) - 109.3f) < 0.1f && std::fabs(LettersX(257.6f, 2560, 1440) - 256) < 0.01f, "letters stand where the picture has them");
+    Check(HpPart(13, 26) == 0.5f && HpPart(30, 26) == 1 && HpPart(5, 0) == 0 && HpColour(0.2f) != HpColour(0.5f), "the other ship's HP");
+    // The sign: nothing of its pill twice, nothing outside, the pointer's tip where it should be, letters within the clamps.
+    for (const float size : {0.55f, 0.8f, 1.0f}) {
+        const TagSign t {256, 200, size, 0.643f, 448 / 1080.0f};
+        struct Area { float l, t, r, b; };
+        std::vector<Area> pill;
+        float left = 512, right = 0, low = 0;
+        int boxes = 0, words = 0;
+        bool inside = true;
+        t.Draw("IN MENU", [&](float l, float top, float r, float bottom, std::uint32_t colour) {
+            ++boxes, low = (std::max)(low, bottom);
+            inside &= r > l && bottom > top && l >= 256 - TagSign::kHalf * size * 0.643f - 0.01f && r <= 256 + TagSign::kHalf * size * 0.643f + 0.01f && top >= t.Top() - 0.01f;
+            if (colour != TagSign::kBlue && colour != TagSign::kDark) ++words, left = (std::min)(left, l), right = (std::max)(right, r);
+            else pill.push_back({l, top, r, bottom});
+        });
+        Check(inside && std::fabs(low - 200) < 0.01f && boxes < 600, "the sign: all in its place, its pointer's tip on the head");
+        Check(words > 50 && left > 256 - (TagSign::kHalf - 12) * 0.643f * size && right < 256 + (TagSign::kHalf - 12) * 0.643f * size && std::fabs((left + right) / 2 - 256) < 1, "its letters are in the middle, between the clamps");
+        bool once = true;
+        for (std::size_t i = 0; i < pill.size(); ++i)
+            for (std::size_t k = 0; k < i; ++k)
+                once &= (std::min)(pill[i].r, pill[k].r) - (std::max)(pill[i].l, pill[k].l) < 0.001f || (std::min)(pill[i].b, pill[k].b) - (std::max)(pill[i].t, pill[k].t) < 0.001f;
+        Check(once, "and nothing of its pill is filled twice");
+    }
+    const float through[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 1}, {0, 0, 0, 0}};
+    float x, y, deep;
+    Check(TagWhere(through, {0, 0, 100}, &x, &y, &deep) && x == 256 && y == 224 && deep == 100, "straight ahead is the middle");
+    Check(TagWhere(through, {50, 50, 100}, &x, &y, &deep) && x == 384 && y == 336, "right and down: the world's height counts downwards");
+    const float joint[4][3] = {{10, 90, 0}, {0, -60, 5}, {0, -3.7e6f, 0}, {9000, -80, 0}};
+    Check(TagTop({0, 100, 0}, 4, [&joint](int i) { return joint[i]; }) == -60, "the head, and no joint from outside the body");
+    Check(!TagWhere(through, {0, 0, -5}, &x, &y, &deep), "behind the camera: nowhere");
+}
+
+void Twin() {
+    TwinPlace t;
+    t.Frame(0, 0, 0, nullptr, 0);  // he looks along z
+    Check(std::fabs(t.dx - 90) < 0.1f && std::fabs(t.dz) < 0.1f, "beside Sora");
+    t.Frame(5, 5, 3.1f, nullptr, 0);
+    Check(std::fabs(t.dx - 90) < 0.1f, "he turns and walks: no swinging around him");
+    const float right[][2] = {{590, 0}};
+    t.Frame(500, 0, 0, right, 1);
+    Check(std::fabs(t.dx + 90) < 0.1f, "a new shot, somebody stands there: the other side");
+    const float both[][2] = {{90, 10}, {-90, 10}};
+    t.Reset(), t.Frame(0, 0, 0, both, 2);
+    Check(t.dz < -60, "both sides taken: behind him");
+    const float all[][2] = {{90, 0}, {-90, 0}, {60, -60}, {-60, -60}, {0, -100}};
+    t.Reset(), t.Frame(0, 0, 0, all, 5);
+    Check(std::hypot(t.dx, t.dz) > 89, "no room at all: somewhere, never in him");
 }
 
 struct Game {
@@ -118,6 +202,42 @@ void Story() {
     Check(mine[kStoryFar + 5] == 0 || Ahead(mine.get(), h), "a story further anywhere is");
 }
 
+// What one of them did alone in the room must be in the other's story before a scene is joined there.
+void BeforeAScene() {
+    static std::uint8_t host[kStoryBytes], mine[kStoryBytes];
+    std::memset(host, 0, kStoryBytes), std::memset(mine, 0, kStoryBytes);
+    StoryCalm c;
+    Check(c.Frame(host, true, false, 50) == host && !c.Calm(), "met in the middle of a scene: no story from before it");
+    c.Frame(host, false, false, 100);
+    host[11] = 1;  // the door has been talked about
+    const std::uint8_t* out = c.Frame(host, false, false, 200);
+    Check(out[11] == 1 && c.Calm() && !c.Starts(), "outside a scene the story goes out as it is");
+    host[12] = 7;  // the scene's own first step
+    out = c.Frame(host, true, false, 216);
+    Check(out[11] == 1 && out[12] == 0 && c.Calm() && c.Starts(), "a scene begins: first the story from before it");
+    Check(c.Frame(host, true, false, 800)[12] == 0 && c.Frame(host, true, false, 816)[12] == 7 && !c.Calm(), "then what the scene does");
+    c.Frame(host, false, false, 2000), host[12] = 8, c.Frame(host, true, false, 2016);
+    Check(c.Frame(host, true, true, 2032)[12] == 8, "it leads to another room at once: nothing is held back");
+
+    std::memset(host, 0, kStoryBytes);
+    StoryFriend f;
+    f.Begin(mine);
+    mine[20] = 1;
+    const auto first = f.Edits(mine);
+    const std::uint32_t n = f.Number();
+    Check(first.size() == 1 && f.Edits(mine).size() == 1 && f.Number() == n, "the same packet until there is more");
+    mine[21] = 1;
+    Check(f.Edits(mine).size() == 2 && f.Number() != n, "a later change doesn't wait for the answer");
+    for (const StoryEdit& e : first) TakeEdit(host, e);  // the host takes the first; meanwhile that byte moves on
+    mine[20] = 2;
+    const auto last = f.Edits(mine);
+    f.Take(mine, host, n);
+    for (const StoryEdit& e : last) TakeEdit(host, e);
+    for (const StoryEdit& e : f.Edits(mine)) TakeEdit(host, e);
+    f.Take(mine, host, f.Number());
+    Check(host[20] == 2 && host[21] == 1 && mine[20] == 2 && mine[21] == 1, "a byte changed twice isn't lost");
+}
+
 // Continue after a Game Over puts back what the game copied as the room was entered: our own changes, not the other player's.
 void Continue() {
     static std::uint8_t host[kStoryBytes], mine[kStoryBytes], copy[kStoryBytes], before[kStoryBytes];
@@ -148,8 +268,98 @@ void Continue() {
     Check(!host[0x300] && !std::memcmp(host, mine, kStoryBytes), "the friend's room starts again in both");
 }
 
+// Riku's battle lines for Sora's.
+void Voice() {
+    bool fits = true, same = true;
+    for (int line = -5; line < 60; ++line)
+        for (int count = 0; count < 256; ++count) {
+            const int n = RikuLine(line, static_cast<std::uint8_t>(count));
+            fits = fits && n >= -1 && n < 15 && (line >= 0 && line < kSoraLines ? true : n == -1);  // never one of his talk lines
+            same = same && (line < 10 || line == 15 || line == 17 || line == 20 || line >= kSoraLines || n >= 0);
+        }
+    Check(fits, "a line Riku has, and no talk in a fight");
+    Check(same, "each shout of Sora's has one of his");
+    Check(RikuLine(10, 0) >= 11 && RikuLine(21, 0) <= 3 && RikuLine(16, 7) == 14, "hurt when hurt, an attack when attacking");
+}
+
+// A flight together: when its start waits, and their ship out of its parts.
+void Gummi() {
+    FlightPacket p {};
+    p.magic = kFlightMagic, p.version = kVersion, p.route = 7, p.point = -1, p.alpha = 1;
+    StartWait w;
+    Check(!w.Holds(nullptr, 7, -1, 0), "alone: off at once");
+    p.stage = Flight::kMap;
+    Check(w.Holds(&p, 7, -1, 100) && !w.Holds(&p, 7, -1, 100 + StartWait::kChooseMs), "somebody still choosing gets a moment, no more");
+    w.Clear(), p.stage = Flight::kLoading;
+    Check(w.Holds(&p, 7, -1, 0) && !w.Holds(&p, 8, -1, 1) && !w.Holds(&p, 7, 2, 2), "the same course from the same start is waited for, no other");
+    Check(!w.Holds(&p, 7, -1, StartWait::kLoadMs), "but not for ever");
+    w.Clear();
+    for (Flight s : {Flight::kReady, Flight::kFlying, Flight::kNone}) p.stage = s, Check(!w.Holds(&p, 7, -1, 5), "ready, gone or not flying: go");
+    w.Clear(), p.stage = Flight::kMap, w.Holds(&p, 7, -1, 100), p.stage = Flight::kNone;
+    Check(w.Holds(&p, 7, -1, 200), "they have just left the map: a moment more");
+    Check(!w.Holds(&p, 7, -1, 100 + StartWait::kBetweenMs), "they went somewhere else");
+    Check(GoodFlight(p), "a flight as it is sent");
+    float m[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {30, 5, 0, 1}};
+    TurnAbout(m);
+    Check(m[0][0] == -1 && m[1][1] == 1 && m[2][2] == -1 && m[3][0] == -30 && m[3][1] == 5 && m[3][3] == 1, "one who comes towards us is turned round, their left on our right");
+    p.at[1] = NAN;
+    Check(!GoodFlight(p), "a ship nowhere is left out");
+    p.at[1] = 0, p.stage = static_cast<Flight>(9);
+    Check(!GoodFlight(p), "and a stage there isn't");
+
+    FirePacket f {};
+    const auto fire = [&f](int object) { f.hit[f.hits++ % kHitsKept] = {static_cast<std::int16_t>(object), 5}; };
+    HitsIn hits;
+    std::vector<int> got;
+    const auto take = [&got](const Hit& h) { got.push_back(h.object); };
+    fire(1), fire(2), hits.Heard(f, true, take);
+    Check(got.empty(), "what they hit before we listened is left out");
+    fire(3);
+    const FirePacket lost = f;
+    fire(4), hits.Heard(f, true, take), hits.Heard(f, true, take), hits.Heard(lost, true, take);
+    Check(got == std::vector<int> {3, 4}, "a lost packet costs nothing, a second or a late one counts nothing twice");
+    fire(5), hits.Heard(f, false, take), fire(6), hits.Heard(f, true, take);
+    Check(got == std::vector<int> {3, 4, 6}, "a hit on another course isn't ours");
+    f.hits = 0xFFFE, hits.Clear(), hits.Heard(f, true, take), got.clear();
+    for (int i = 0; i < 5; ++i) fire(10 + i);
+    hits.Heard(f, true, take);
+    Check(got == std::vector<int> {10, 11, 12, 13, 14}, "the count goes round");
+    const float shot[4][4] = {{0, 0, -2, 0}, {0, 2, 0, 0}, {2, 0, 0, 0}, {100.25f, -50, 3000, 1}};
+    float back[4][4];
+    UnpackShot(PackShot(7, 0x1C, 1.5f, shot), back);
+    Check(std::fabs(back[0][2] + 1) < 0.02f && std::fabs(back[1][1] - 1) < 0.01f && std::fabs(back[2][0] - 1) < 0.01f && back[3][0] == 100.25f && back[3][2] == 3000, "a shot arrives where it is and as it lies");
+
+    auto d = std::make_unique<Design>();
+    std::memset(d->bytes, 0, sizeof(d->bytes));
+    const std::int32_t n = 150;
+    std::memcpy(d->bytes, &n, 4);
+    for (int i = 0; i < n * kBlockSize; ++i) d->bytes[kShipHead + i] = static_cast<std::uint8_t>(i * 7);
+    auto in = std::make_unique<ShipIn>();
+    in->Heard(PartOf(*d, 2)), in->Heard(PartOf(*d, 0)), in->Heard(PartOf(*d, 0));
+    Check(!in->Get(d->Sum()), "two of three parts: no ship yet");
+    in->Heard(PartOf(*d, 1));
+    Check(in->Get(d->Sum()) && !std::memcmp(in->Get(d->Sum())->bytes, d->bytes, static_cast<std::size_t>(d->Size())), "three in any order: theirs to the byte");
+    const std::uint16_t old = d->Sum();
+    d->Block(3)[4] ^= 1;
+    in->Heard(PartOf(*d, 0)), in->Heard(PartOf(*d, 1));
+    Check(!in->Get(old) && !in->Get(d->Sum()), "a rebuilt ship: neither until it's whole");
+    in->Heard(PartOf(*d, 2));
+    Check(in->Get(d->Sum()) != nullptr, "then the new one");
+    ShipPacket bad = PartOf(*d, 0);
+    bad.blocks = 9999, in->Heard(bad);
+    bad = PartOf(*d, 0), bad.part = 200, in->Heard(bad);
+    bad = PartOf(*d, 0), bad.sum ^= 5, bad.blocks = 10, in->Heard(bad);
+    Check(!in->Get(bad.sum), "a part that doesn't add up makes no ship");
+}
+
 int main() {
+    Gummi();
+    Voice();
+    BeforeAScene();
     Continue();
+    Rounds();
+    Twin();
+    Tag();
     Scenes();
     Story();
     std::printf(g_failures ? "%d FAILED\n" : "PASS\n", g_failures);

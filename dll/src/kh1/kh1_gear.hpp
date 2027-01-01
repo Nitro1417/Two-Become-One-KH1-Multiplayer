@@ -15,7 +15,6 @@
 
 namespace kh1coop {
 
-constexpr std::uint32_t kGearMagic = 0x5731484B;  // "KH1W"
 constexpr int kKits = 9, kWornMost = 8, kKitAbilities = 0x30;  // everybody but Sora
 constexpr std::uint8_t kAbilityOff = 0x80;
 

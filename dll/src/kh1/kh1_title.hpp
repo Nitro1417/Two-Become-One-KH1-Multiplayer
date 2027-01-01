@@ -5,7 +5,6 @@
 
 namespace kh1coop {
 
-constexpr std::uint32_t kStartMagic = 0x4E31484B;  // "KH1N"
 #pragma pack(push, 1)
 struct StartPacket {
     std::uint32_t magic;
@@ -14,7 +13,6 @@ struct StartPacket {
 };
 #pragma pack(pop)
 
-constexpr std::uint32_t kOverMagic = 0x4731484B;  // "KH1G"
 #pragma pack(push, 1)
 struct OverPacket {        // Game Over (kh1_over.cpp)
     std::uint32_t magic;

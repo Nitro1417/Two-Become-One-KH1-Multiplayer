@@ -2,6 +2,8 @@
 // Donald and Goofy do. He gets up after a while, soon after the fight, or at once when he is healed. Against a boss there is no
 // while: somebody has to heal him, if the other player is there. Both down: Game Over.
 #include <windows.h>
+
+#include <cstdio>
 #include <intrin.h>
 
 #include <algorithm>
@@ -62,9 +64,14 @@ void GoDown(std::uintptr_t actor) {
     Ailments(actor) |= kFalling;
     g_down = true, g_healed = false, g_left = kOutMs, g_count = kLong;
     Log("down: knocked out");
-    !g_together ? Notice("Knocked out", "You get up again in a while,", "your partner is still up.")
-    : FightBoss() ? Notice("Knocked out", "In a boss fight your", "partner has to heal you.")
-                  : Notice("Knocked out", "Your partner can heal you,", "or wait to get up.");
+    char line[32];
+    const auto they = [&line](const char* does) {  // a long name doesn't fit the box
+        std::snprintf(line, sizeof(line), "%s %s", std::strlen(PeerName()) <= 10 ? PeerName() : "Your partner", does);
+        return line;
+    };
+    !g_together ? Notice("Knocked out", "You get up again in a while", they("is still up"))
+    : FightBoss() ? Notice("Knocked out", "In a boss fight only", they("can heal you"))
+                  : Notice("Knocked out", they("can heal you"), "or wait to get up");
 }
 
 // A boss's script can call a Game Over by itself, whatever HP he has: the Phantom's count, once Donald and Goofy are gone and it has
@@ -175,7 +182,8 @@ void DownFrame(const Pose& mine, std::uint32_t nowMs) {
     static bool theyLie = false;
     if (!peer || peer->hp) theyLie = false;
     else if (peer->field) theyLie = true;
-    const bool theyAreOut = theyLie || (peer && OverTheirs());
+    const bool match = InMatch(), theyLost = match && together && peer && (peer->event == kMatchLost || peer->event == kMatchLeft);
+    const bool theyAreOut = theyLie || theyLost || (peer && OverTheirs());
     g_together = together;
     g_otherUp = peer && mine.field && !theyAreOut;
     g_otherOut = together && peer->field && mine.field && !peer->hp;
@@ -185,6 +193,7 @@ void DownFrame(const Pose& mine, std::uint32_t nowMs) {
         return;
     }
     StopFloating(sora);
+    if (g_over && match) return;  // its program is about to start
     if (g_over && mine.field) return LastHit(sora, false, !peer || !theyAreOut, passed);
     if (!g_down) return;
     if (!mine.field) {  // a scene: he is in it
@@ -210,6 +219,11 @@ void DownFrame(const Pose& mine, std::uint32_t nowMs) {
         Log("down: nobody is left standing");
         Hold(sora, false);
         g_down = false, g_over = true;
+        if (match) {  // no last hit is felt there (played 2026-12-31): straight to what it leads to
+            Call<ActorFn>(kGetUp)(sora);
+            Call<void(__fastcall*)(std::uint32_t)>(kSoraDies)(kLies);
+            return Log("down: the match is lost");
+        }
         return LastHit(sora, true, false, 0);
     }
     if (!(Ailments(sora) & kKnockedOut)) return;

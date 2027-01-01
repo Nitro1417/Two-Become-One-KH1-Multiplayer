@@ -3,6 +3,8 @@
 #include <cstdlib>
 
 #include "../src/kh1/kh1_gear.hpp"
+#include "../src/kh1/kh1_sheet.hpp"
+#include <utility>
 
 using namespace kh1coop;
 
@@ -91,6 +93,21 @@ int main() {
     Check(on.abilities[0] == 5 && on.abilities[1] == 6 && on.abilities[2] == 7, "abilities go by which they are, not by their place");
     Kit none {};
     Check(Same(Merged(none, mine, 1, KindOf), none) && Same(Merged(mine, none, 1, KindOf), mine), "somebody who hasn't joined yet is left alone");
+
+    // The other player's sheet, for the menu.
+    SheetPacket sheet {kSheetMagic, kVersion, 0, {}};
+    sheet.sheet[4] = 12, sheet.sheet[0x1C] = 2, sheet.sheet[0x25] = 3;
+    Check(GoodSheet(sheet), "a sheet as the game has it");
+    for (const auto& [at, value] : {std::pair {4, 0}, {4, 101}, {0x1C, 9}, {0x25, 200}, {0x43, 0x7F}}) {
+        SheetPacket broken = sheet;
+        broken.sheet[at] = static_cast<std::uint8_t>(value);
+        Check(!GoodSheet(broken), "a sheet the menu would trip over");
+    }
+    sheet.path = kSheetPaths;
+    Check(!GoodSheet(sheet), "a path there isn't");
+    const std::uint8_t party[] = {0, 1, 2, 9};
+    Check(WhoToLend(party, 3) == 9 && WhoToLend(party, 4) == 8, "whose sheet is lent: somebody who isn't there");
+    Check(PlaceFor(3, true) == 3 && PlaceFor(4, true) == 3 && PlaceFor(4, false) == 4 && PlaceFor(1, true) == 1, "behind the last, or instead of the one outside");
 
     // Packets get lost, menus open and close at any time: in the end both have the same.
     std::srand(1);

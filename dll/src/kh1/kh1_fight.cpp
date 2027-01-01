@@ -222,6 +222,7 @@ void Follow(std::uintptr_t a, Slot& s) {
 void __fastcall HookStep(std::uintptr_t a) {
     const int i = IndexOf(a);
     if (!g_on || i < 0 || !IsFoe(a)) return g_step(a);
+    const PreyScope prey(a);
     Slot& s = SlotOf(i);
     ++s.steps;
     // The other player left while he was falling: here he has yet to take his last hit.
@@ -263,10 +264,17 @@ void TakeForMate(const Hit& h) {
     Log("fight: %d %s for one of the party from the other player: %u", h.damage, h.target == kHealGift ? "HP" : "MP", now);
 }
 
+// A scene of ours moves them itself, and waits for their motions to end: copying theirs, it waited for good (the cups, 2026-12-31).
+bool SceneMoves() { return Read<std::uint32_t>(Exe() + kInCutscene) & kEventBit; }
+
 void __fastcall HookPartyStep(std::uintptr_t a) {
     const int i = IndexOf(a);
     if (!g_on || i < 0 || !g_run.Follows() || !MateOf(a) || !SlotOf(i).copy) return g_partyStep(a);
     Slot& s = SlotOf(i);
+    if (SceneMoves()) {
+        s.gaveHp = s.gaveMp = -1, s.motion = 0xFFFF;
+        return g_partyStep(a);
+    }
     const std::uintptr_t n = Numbers(a);
     if (n) PassOn(n, s);
     Follow(a, s);
@@ -283,9 +291,10 @@ void __fastcall HookPartyStep(std::uintptr_t a) {
 // What a copy does is up to theirs: an action it has begun itself (in its first frames, or before the room was theirs) ends.
 std::uint32_t __fastcall HookAction(std::uintptr_t task) {
     const std::uintptr_t a = FromHandle(Read<std::uint32_t>(task + kActionOf)), script = Read<std::uintptr_t>(task + kActionScript);
+    const PreyScope prey(g_on && IndexOf(a) >= 0 && IsFoe(a) ? a : 0);
     if (CastShows(a)) return CastStep(a, g_action, task);
     const int i = IndexOf(a);
-    if (!g_on || !g_run.Follows() || i < 0 || !(IsFoe(a) ? !SlotOf(i).ending : MateOf(a) && SlotOf(i).copy)) return g_action(task);
+    if (!g_on || !g_run.Follows() || i < 0 || !(IsFoe(a) ? !SlotOf(i).ending : MateOf(a) && SlotOf(i).copy && !SceneMoves())) return g_action(task);
     if (script) Call<StepFn>(kFreeScript)(script), Write<std::uintptr_t>(task + kActionScript, 0);
     return 4;
 }
@@ -295,6 +304,12 @@ std::uint32_t __fastcall HookAction(std::uintptr_t task) {
 std::uintptr_t ForNothing(std::uintptr_t rec) {
     if (rec) Write<std::int32_t>(rec + kHitDamage, 0), Write<std::uint32_t>(rec, Read<std::uint32_t>(rec) | kHitIgnored);
     return rec;
+}
+
+bool IsBarrel(std::uintptr_t a) {
+    if (!a || Read<std::uint32_t>(a + kId) >> 16 == 3) return false;
+    const std::uintptr_t data = FromHandle(Read<std::uint32_t>(a + kThingData));
+    return data && Read<std::uint16_t>(data + kThingKind) == kBarrel;
 }
 
 std::uintptr_t __fastcall HookMakeHit(std::uintptr_t attack, std::uintptr_t victim) {
@@ -324,7 +339,8 @@ std::uintptr_t __fastcall HookMakeHit(std::uintptr_t attack, std::uintptr_t vict
         if (IsFoe(victim)) {
             const Slot& s = SlotOf(i);
             if (s.ending) return g_makeHit(attack, victim);
-            if (!s.copy || by != Sora()) return ForNothing(g_makeHit(attack, victim));
+            // A barrel goes off in the game of whoever broke it, and only there.
+            if (!s.copy || (by != Sora() && !IsBarrel(by))) return ForNothing(g_makeHit(attack, victim));
             const std::uintptr_t rec = g_makeHit(attack, victim);
             if (rec && g_hits) {
                 const Hit h = Told(rec, s.id, s.gen, 0);
@@ -336,7 +352,10 @@ std::uintptr_t __fastcall HookMakeHit(std::uintptr_t attack, std::uintptr_t vict
         if (j >= 0 && IsFoe(by)) return ForNothing(g_makeHit(attack, victim));  // whom theirs hit, they say
     }
     const std::uintptr_t rec = g_makeHit(attack, victim);
-    if (rec && i >= 0 && IsFoe(victim)) SlotOf(i).hitType = Read<std::uint32_t>(rec + kHitType);
+    if (rec && i >= 0 && IsFoe(victim)) {
+        SlotOf(i).hitType = Read<std::uint32_t>(rec + kHitType);
+        if (g_log) Log("fight: %s %X for %d (type %X)", by == Sora() ? "own hit on" : "party's hit on", SlotOf(i).id, Read<std::int32_t>(rec + kHitDamage), SlotOf(i).hitType);
+    }
     return rec;
 }
 
@@ -413,6 +432,7 @@ void Take(const Hit& h) {
         return;
     }
     if (h.target == kCastNews) return CastHeard(h.attack);
+    if (h.target == kGrabbed) return GrabHeard(h.attack);
     if (h.target >= kDropped && h.target <= kSceneGave) return DropsHeard(h.target, h.attack);
     if ((h.target == kHealGift || h.target == kMpGift) && h.from) return TakeForMate(h);
     if (h.target == kHealGift) return GiveHp(h.damage);
@@ -485,6 +505,7 @@ void SlowDown() {
 }
 
 void PutOut(const Foe& f) {
+    if (RoomCloses()) return;  // all of them are gone at once then: nobody is missing
     std::uint32_t& asked = g_asked[f.id];
     if (asked && g_now - asked < kAgainMs) return;
     asked = g_now;
@@ -593,6 +614,7 @@ void FightInit(bool solo) {
            Hook(kCanBeHit, reinterpret_cast<void*>(&HookCanBeHit), reinterpret_cast<void**>(&g_canBeHit)) &&
            Hook(kExpOf, reinterpret_cast<void*>(&HookExpOf), reinterpret_cast<void**>(&g_expOf)) &&
            Hook(kExpAt, reinterpret_cast<void*>(&HookExpAt), reinterpret_cast<void**>(&g_expAt));
+    PreyInit();
     if (!g_on) Log("fight: OFF: each game keeps its own enemies");
 }
 
@@ -602,6 +624,17 @@ void SetEnemyHp(int times) {
     Log("fight: Enemy HP is x%d now", g_times);
 }
 bool FightFollows() { return g_on && g_run.Follows(); }
+
+int FightGroup() {
+    int group = 0;
+    g_foes.Each(g_now, [&](const Foe& f) {
+        const std::uintptr_t r = group || Mate(f) ? 0 : Call<FindFn>(kFindRecord)(f.id);
+        if (r) group = Read<std::uint8_t>(r + kRecGroup);
+    });
+    for (int i = 0; i < kActorCount; ++i)
+        if (const std::uintptr_t a = Actor(i); IsFoe(a)) return -1;
+    return group;
+}
 bool FightBoss() { return g_boss; }
 
 void FightHeal(int hp) {

@@ -73,6 +73,7 @@ constexpr JointPair kRikuPairs[] = {
     {107, 223}, {108, 224}, {109, 225}, {102, 228}, {103, 229}, {104, 230},
     {42, 17}, {43, 18}, {46, 21}, {49, 24}, {11, 43}, {12, 44}, {15, 47}, {18, 50}};     // the legs
 
+constexpr int kRikuHand = 184, kRikuSword[2] = {187, 201};
 constexpr BodyMap kRikuMap = {293, 227, kRikuPairs, static_cast<int>(sizeof(kRikuPairs) / sizeof(JointPair)), 2, 2,
                               {46, 15, 49, 18}, {21, 47, 24, 50}, 0, -1, {17, 43}};
 
