@@ -1,8 +1,8 @@
 # Two Become One: Kingdom Hearts 1
 
-[![Discord](https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/CtEfZQmGVh)
-[![Twitch](https://img.shields.io/badge/Twitch-nitro14-9146FF?logo=twitch&logoColor=white)](https://www.twitch.tv/nitro14)
-[![YouTube](https://img.shields.io/badge/YouTube-Nitro-FF0000?logo=youtube&logoColor=white)](https://www.youtube.com/@nitro2596)
+[![Discord](https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/CtEfZQmGVh)
+[![Twitch](https://img.shields.io/badge/Twitch-9146FF?style=for-the-badge&logo=twitch&logoColor=white)](https://www.twitch.tv/nitro14)
+[![YouTube](https://img.shields.io/badge/YouTube-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://www.youtube.com/@nitro2596)
 
 Online co-op for Kingdom Hearts Final Mix (PC, Steam). The host plays Sora, the friend plays Riku or Kairi.
 Early version: story, enemies, bosses, spells, summons, EXP, munny and drops are shared, each player walks around freely and F6 brings you together. First played on two PCs 2026-12-31; what is still open: [docs/KH1_FEATURES.md](docs/KH1_FEATURES.md).
