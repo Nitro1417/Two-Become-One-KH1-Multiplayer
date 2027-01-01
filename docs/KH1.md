@@ -253,6 +253,55 @@ both know; Load is the host's, and once the host has loaded a save the friend's 
   scenes, two PCs.
 - Two copies on one PC: the text at the top of `tools/re/kh1_bg.py`. `KH1COOP_STORY_LOG` logs scenes and story bytes.
 
+### Destiny Islands (played from day one to Traverse Town between two real games on one PC, 2027-01-01)
+
+- **Where a scene finds them:** before the other player's scene starts here, our player goes to where theirs last walked, and the two who
+  talk turn to each other (`StandWhereTheyDid`). What counts for a direction is `kForward`: the game works kYaw out from it.
+- **The race** (world 1, room 2, event 3; `kPlayed`) is a scene in which the players run. Both wait at its start and after the finish
+  (`WaitsForTheirs`); in between each one plays as themselves. The turning points and the finish are the game's own.
+- **The raft's name** (exe+0x2DEAA31, 16 bytes) is the host's. It lies behind the story bytes that both may change (`kStoryHosts`):
+  merged like those, two names came out mixed.
+- **A place's name by a door** is a text window that the room's script closes. Whoever is taken away by F6 or for a scene took it along, and
+  it showed the next room's text of that number for good. `CloseSigns` closes it with the game's own command (exe+0x1B8100).
+- **The night cave's scene with Kairi** starts by walking in, whoever does it. Put straight behind its zone, nothing starts.
+- Small things left: an examine spot can stay for the other player until the room loads again (the cloth), and whoever picks something
+  up doesn't see the other player for about 3 s.
+
+### Traverse Town, first visit (played to its end, step 49, between two real games on one PC, 2027-01-01)
+
+How far its story is: variable B04 (exe+0x2DE9F60+0x904).
+
+- **Scenes that never say they can be skipped** (no bit 0 in kScriptMore) were not waited for: Cid's first scene ran for Sora alone.
+  Now a scene also waits at its start if the room opened with it, or if `kStoryScenes` (`kh1_scenes.hpp`) has it. That list and
+  `kSmallTalks` were worked out from the rooms' event programs (`.ard`): whoever writes a story variable, takes the camera and is never
+  skippable; by hand, two long ones that end in another room (Leon's talk in the hotel).
+- **Small talk** ("Let's chat" with Cid) stays one's own: the other player isn't fetched and keeps walking about.
+- **In a menu or shop** in the same room somebody isn't late: the scene waits for them without letting go.
+- **Two versions of one room are two places.** F6 and "press F6 to join" work from the old First District into the one with Leon. So do the
+  enemies: `placeOf` in `kh1_fight.cpp` counts the version too. Without it the game in the old square told the other one that Leon wasn't
+  there, he was taken away as a stray, and his scene waited for him for ever, in both games.
+- **Status bits 30 and 31** of an actor (`C3254E4D`) come and go by themselves in both games. They don't mean that it is gone.
+- **Losing to Leon** is no Game Over but scene 99, and the story goes on from it as after a win. It starts when both are down.
+- **Guard Armor** (somebody 401) is three actors with the same whole body: trunk 0x3000B, 0x3000A and 0x30009 for what is off. His own script
+  hides the rest of each with bit masks (`kHiddenParts`: which can't be hit, and five for how it is drawn). The copy's script doesn't
+  run, so broken limbs stayed in the other player's picture. The game that runs him now tells the masks (`kBossParts`, `TellParts`, when
+  they change and every 3 s), kept back as long as his movements are (`PartsLine`).
+- **His feet and hands have HP of their own** (12 % and 28 % of his full 700: 84, 84, 196, 196), in his script's memory, worked out
+  from his HP as he appears. So has Opposite Armor (somebody 402: 30 % and 15 % of 900). The host's Enemy HP reached only the body; `ScaleLimbs` multiplies them too, both the full
+  numbers and what is left.
+  All 309 enemy programs were searched for damage taken off anything but the real HP: nobody else does that.
+- **Which part a hit struck** (`kHitPart`, -1: none in particular) is written into the record by the caller of exe+0x2BF330, after it has
+  returned. It was neither sent nor set, so every hit of the player whose game doesn't run the enemies arrived as one on part 0. 15
+  programs ask for it, among them both Armors, Cerberus, Jafar and Parasite Cage. Seen in play: both Armors' limbs, which took nothing from that player.
+  `TellFresh` reads it later. The word after it (0x24) counts the victim's hits in a row and is filled in by the game that runs it.
+- His script is a program of its own kind: interpreter exe+0x2CC620, commands in two tables (exe+0x529180: 58, exe+0x529530: 167, each a function
+  and its number of arguments).
+- **What leads to Leon** is counted for both: three rooms seen (variables 108 to 10A, part of the one story) or five enemies beaten. Those
+  of this room are in 10B, those of earlier rooms in 10C, both each player's own (`OwnCount`): the rooms' scripts add them up. Beaten
+  together, both games count them; beaten elsewhere, `BeatenAlone` tells the other game, which adds them to its 10C.
+- **Testing:** a hardware breakpoint taken off while the threads run can stay set in one of them: the game dies later of `80000004`, and
+  the crash handler's own fault in mscordacwks.dll hides that. Stop the threads first. The log names such first faults now.
+
 ## Fights (step 3, 2026-12-30)
 
 `kh1_fight.cpp` (rules in `kh1_fight.hpp`), `kh1_down.cpp`, `kh1_gauge.cpp`. Seen between two real games on one PC in Agrabah.
@@ -269,6 +318,10 @@ both know; Load is the host's, and once the host has loaded a save the friend's 
   earned while one is knocked out or loading is kept until they are back.
 - **One Donald and Goofy**, those of the game that runs the room. What they heal the other player is sent. Their HP and MP go both ways:
   what the other game's pair gains or spends is passed on (`PassOn`, `TakeForMate`).
+- **Hit again while falling:** between the last hit and lying there (`kKnockedOut`) exe+0x29BBD0 still takes hits, and one at 0 HP is a
+  real death: a Game Over for one player alone, or scene 99 in the Dive. Seen with two Shadows at once; until he lies his hits are
+  thrown away (`Falls`, actor flag 0x200). Test: `KH1COOP_TEST_HITS` with id 0 hits one's own player to death in every frame.
+- **A message box when a scene starts** stays where it is, half slid in: `CloseForScene` frees it.
 - **Knocked out** instead of Game Over while the other player is up, in whatever room: KH1's own knock-out (actor+0x88 bits 0x10
   falling, 0x20 down; +0x3E4 frames left; exe+0x29CA60). Sora has 0 seconds for it in the rules table (exe+0x2D22D30, +0x7C), so
   we write 200 and count ourselves: 30 s, or 6 s after the fight, up with 26 % HP. At once when somebody cures them: Cure
@@ -451,6 +504,10 @@ the commands are the 764 pointers at exe+0x4FA870. Searched in all 236 rooms: fo
 to the other too, once they walk around freely (3 s later if they are in that very room: their own script may still give it).
 Doing the very same thing again before the story has come over gives nothing more. What a script takes goes from both, as the
 story it moves on is both's. The Dive's choices are left out (`OwnFinds`).
+
+A gift is known by whose script gives it and at which instruction (`kThreadOf`, `kThreadAt`), not by the item alone. What is picked up
+from the ground by a script vanishes in the other game too (`kPicked`), also when a long scene lies between. Two things of one kind that
+lie apart (`Apart`, 150) count once each: with coconuts that fall at random, each player's own counts.
 
 - To look at in the game: a boss's reward with both there and with one elsewhere, a key item from a talk with both in the room,
   handing one over, the found line for it.

@@ -101,6 +101,27 @@ static void Scenes(unsigned seed) {
     Check(s.Pay(9, true, 1001, &g) && g == slide && s.Pay(9, true, 1001, &g) && g == gone && !s.Pay(9, true, 1001, &g), "elsewhere: at once, in order");
     s.Pay(0x0501, true, 20000, &g);
     Check(s.Ours(slide, 20001) == SceneGifts::kGiveAndTell, "the story has come with the load since: another one like it is a new one");
+    {   // coconuts: the same thing of the same script, from two palms
+        Given mine {0x0100, kChestItem, 0xC, 0xC6, 1, 0, 0, 0xD5, 0x40021, 4571, 204}, theirs = mine, unknown = mine;
+        theirs.x = 2113, theirs.z = 1876, unknown.x = unknown.z = 0;
+        Given near1 = mine;
+        near1.x += 40, near1.z -= 60;
+        Check(mine.Another(theirs) && !(mine == theirs) && mine == near1 && mine == unknown, "each player's own coconut");
+    }
+    {   // the island's two logs: one item, two places of the script
+        const Given log1 {0x0100, kChestItem, 0xC, 0xC0, 1, 0, 0, 0x2E, 0x40022}, log2 {0x0100, kChestItem, 0xC, 0xC0, 1, 0, 0, 0x2E, 0x40023};
+        Given other = log2, got;
+        other.set = 2;
+        SceneGifts a, b;
+        Given x = log1, y = log2;
+        Check(a.Ours(x, 1000) == SceneGifts::kGiveAndTell && b.Ours(y, 1300) == SceneGifts::kGiveAndTell, "each takes another log");
+        a.Theirs(y, 1400), b.Theirs(x, 1400);
+        Check(!a.Pay(0x0100, false, 1500, &got) && a.Pay(0x0100, true, 9000, &got) && got == log2 && !a.Pay(0x0100, true, 9000, &got), "both have both");
+        Check(b.Ours(x, 2000) == SceneGifts::kGive, "the one they took, before it was paid: once");
+        Check(!b.Pay(0x0100, true, 9000, &got), "and no more");
+        Check(a.Ours(y, 9500) == SceneGifts::kNothing, "the one they took, after it was paid: nothing");
+        Check(other == log1, "another version of the room: the same");
+    }
     s.Clear(), s.Theirs(slide, 30000), s.Clear();
     Check(!s.Pay(9, true, 40000, &g), "forgotten");
 }

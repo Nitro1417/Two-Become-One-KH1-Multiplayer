@@ -20,7 +20,7 @@ constexpr bool TagsDiffer() {
     return true;
 }
 static_assert(TagsDiffer(), "two messages begin alike: whoever looks first takes both");
-constexpr std::uint16_t kVersion = 18;            // raised when Pose or a rule of the two changes: both players need the same
+constexpr std::uint16_t kVersion = 19;            // raised when Pose or a rule of the two changes: both players need the same
 constexpr int kMotionSlots = 352;                 // a .mset's slot table
 
 enum class Character : std::uint8_t { kSora, kRiku, kKairi, kCount };
@@ -68,6 +68,7 @@ struct Pose {
     std::uint16_t heldMs;
     std::uint32_t lender;     // the enemy whose motions they have for a moment (kh1_grab.cpp), 0 = none
     std::uint8_t voice, voiceCount;  // the last line of a fight they said, how many so far (kh1_voice.cpp)
+    std::uint8_t locked;      // what they can't use yet: 8 magic, 0x10 items, 0x20 talking
 };
 #pragma pack(pop)
 
@@ -78,6 +79,13 @@ inline bool Valid(const Pose& p) {
            std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && std::isfinite(p.yaw) &&
            std::fabs(p.x) < 1e6f && std::fabs(p.y) < 1e6f && std::fabs(p.z) < 1e6f && std::fabs(p.yaw) < 100.0f &&
            p.motion < kMotionSlots;
+}
+
+// What stays locked. The Dive locks all three; its lessons open talking and items, Traverse Town opens magic. Who joins later never
+// gets to those rooms: past the Dive the first two are open, and what one player can use the other can.
+constexpr std::uint32_t kLockMagic = 8, kLockItems = 0x10, kLockTalk = 0x20;
+constexpr std::uint32_t StillLocked(std::uint32_t mine, bool there, std::uint8_t theirs) {
+    return mine & ~(kLockItems | kLockTalk) & ~(there ? ~static_cast<std::uint32_t>(theirs) & kLockMagic : 0);
 }
 
 // The main menu stops our player in the middle of a step, and the other game would have them walk on the spot: they stand there.

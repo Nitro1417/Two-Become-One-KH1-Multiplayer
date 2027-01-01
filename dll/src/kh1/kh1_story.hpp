@@ -65,6 +65,16 @@ private:
     std::uint32_t since_ = 0, heldMs_ = 0;
 };
 
+// Scenes to the game in which the player plays: one runs as oneself there and sees the other, both start together, and what comes
+// after it waits for both. The race on the island.
+struct PlayedScene { std::uint8_t world, room, event; };
+constexpr PlayedScene kPlayed[] = {{1, 2, 3}};
+constexpr bool Played(std::uint32_t world, std::uint32_t room, int event) {
+    for (const PlayedScene& p : kPlayed)
+        if (p.world == world && p.room == room && p.event == event) return true;
+    return false;
+}
+
 // Whoever comes to a story scene first waits at its very start until the other player is there too, as at a story spot in the KH2 mod.
 // A scene is one the game offers to skip (`story`), which it says in its first steps. Our player may call it off.
 class SceneGate {
@@ -78,11 +88,12 @@ public:
         if (!came_) came_ = true, since_ = nowMs;
         if (left_) return true;  // until the room is gone
         if (open_) return false;
-        if (together && !met_) metAt_ = nowMs;
+        if (together && (!met_ || patient)) metAt_ = nowMs;  // (in a menu or a shop they can't come along yet)
         met_ = together;
         why_ = !there ? "nobody to wait for" : together && theyCame ? "both are here" : together && !patient && nowMs - metAt_ >= kAloneMs ? "they don't get it" : nullptr;
         return !(open_ = why_ != nullptr);
     }
+    void Anew() { came_ = open_ = left_ = met_ = false; }  // the scene has gone over into one that has a start of its own
     void GoOn() { open_ = true, why_ = "our player goes on alone"; }
     void Leave() { left_ = true; }
     bool Came() const { return came_ && !left_; }
@@ -100,7 +111,10 @@ private:
 // The story in the save: one row of bytes (story variables, how far each world is, what stands where, each room's version).
 // The host's is the story of both; what the friend's own scripts change goes to the host and comes back with the rest. Both
 // write the same bytes in a scene they see together, so most changes meet the same change.
-constexpr int kStoryBytes = 0xA80 + 0x400 + 0xEC;
+constexpr int kStoryHosts = 0xA80 + 0x400 + 0xEC;  // from here on only the host writes: both type a name for the raft, the host's is it
+// Each player's own, taken from the host only as one joins and never given: enemies beaten on the way to Leon (kLeonBeaten). The rooms' scripts add them up by themselves.
+constexpr bool OwnCount(int at) { return at == 0x10B || at == 0x10C; }
+constexpr int kRaftNameSize = 0x10, kStoryBytes = kStoryHosts + kRaftNameSize;
 constexpr int kStoryFar = 0x900, kStoryFarEnd = 0x910;  // how far each world's story is: only ever goes up between the games
 
 #pragma pack(push, 1)
@@ -112,7 +126,7 @@ struct StoryEdit {
 
 // The host's side of an edit: taken if the byte is still as the friend knew it.
 inline bool TakeEdit(std::uint8_t* story, const StoryEdit& e) {
-    if (e.at >= kStoryBytes) return false;
+    if (e.at >= kStoryHosts) return false;
     std::uint8_t& b = story[e.at];
     const bool far = e.at >= kStoryFar && e.at < kStoryFarEnd;
     if (b == e.is || (far ? e.is < b : b != e.was)) return false;
@@ -157,14 +171,14 @@ public:
     bool On() const { return on_; }
     void Off() { on_ = false, sent_.clear(); }
     // From here on our story is the host's: what differs now is theirs to give.
-    void Begin(const std::uint8_t* story) { std::memcpy(base_, story, kStoryBytes), on_ = true, sent_.clear(), std::memset(told_, 0, sizeof(told_)), ++number_; }
+    void Begin(const std::uint8_t* story) { std::memcpy(base_, story, kStoryBytes), on_ = joins_ = true, sent_.clear(), std::memset(told_, 0, sizeof(told_)), ++number_; }
 
     // Our own changes the host doesn't have yet, the same packet until it is answered or there are more.
     const std::vector<StoryEdit>& Edits(const std::uint8_t* story) {
         if (!on_) return sent_;
         std::vector<StoryEdit> all;
-        for (int i = 0; i < kStoryBytes && all.size() < kMost; ++i)
-            if (story[i] != base_[i]) all.push_back({static_cast<std::uint16_t>(i), base_[i], story[i]});
+        for (int i = 0; i < kStoryHosts && all.size() < kMost; ++i)
+            if (story[i] != base_[i] && !OwnCount(i)) all.push_back({static_cast<std::uint16_t>(i), base_[i], story[i]});
         const bool same = all.size() == sent_.size() && (all.empty() || !std::memcmp(all.data(), sent_.data(), all.size() * sizeof(StoryEdit)));
         if (!same && !all.empty()) {
             for (const StoryEdit& e : sent_) tried_[e.at] = e.is, told_[e.at] = true;  // the host may still take this one
@@ -185,13 +199,15 @@ public:
         }
         int n = 0;
         for (int i = 0; i < kStoryBytes; ++i) {
-            if (story[i] != base_[i]) {
+            if (OwnCount(i) && !joins_) continue;
+            if (story[i] != base_[i] && i < kStoryHosts) {
                 if (story[i] == host[i]) base_[i] = host[i];
                 continue;
             }
             n += story[i] != host[i];
             story[i] = base_[i] = host[i];
         }
+        joins_ = false;
         for (std::size_t k = 0; k < sent_.size();) {  // the host came to the same by itself
             if (base_[sent_[k].at] == sent_[k].is) sent_[k] = sent_.back(), sent_.pop_back();
             else ++k;
@@ -204,6 +220,7 @@ private:
         for (std::size_t k = 0; k < sent_.size(); ++k)
             if (sent_[k].at == at) return sent_[k] = sent_.back(), sent_.pop_back();
     }
+    bool joins_ = false;  // the host's story hasn't been taken yet
     bool on_ = false;
     std::uint8_t base_[kStoryBytes] = {}, tried_[kStoryBytes] = {};
     bool told_[kStoryBytes] = {};

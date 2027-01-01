@@ -62,7 +62,7 @@ bool KnownGame() {
                                     &game::kMotionsOf, &game::kHandleOf, &game::kQueueLoad, &game::kRelocate,
                                     &game::kFixModelA, &game::kFixModelB, &game::kFixMotion, &game::kPackageOf, &game::kFromHandle, &game::kDraw, &game::kEnter, &game::kLeaveParty, &game::kFoeOver, &game::kTakeOut,
                                     &game::kLoadEnd, &game::kIsSolid, &game::kShowBox, &game::kSaveOpen, &game::kFindEntry, &game::kNew, &game::kPauseLoop, &game::kRunScripts, &game::kStartEvent, &game::kTrigger, &game::kGiveControls, &game::kSetOf, &game::kItemHeals, &game::kChangeMp, &game::kUseItem, &game::kItem, &game::kFillMenu, &game::kDrawCommand, &game::kWho, &game::kGaugePlace, &game::kGaugeFor, &game::kDrawFace, &game::kUpload, &game::kPartyHits, &game::kGetUp, &game::kPartyStep, &game::kChangeHp, &game::kTellRoom, &game::kFoeStep, &game::kActionStep, &game::kCast, &game::kEffectMake, &game::kWearWeapon, &game::kRefreshNumbers, &game::kBladeTextures, &game::kMeshTextures, &game::kEffectHeld, &game::kEffectBy, &game::kActorsStep, &game::kSummonPictures, &game::kEffectGone, &game::kMove, &game::kEffectOn, &game::kFreeScript, &game::kMakeHit, &game::kNewHit, &game::kNextHit, &game::kAreasOf, &game::kCanBeHit, &game::kExpOf, &game::kExpAt,
-                                    &game::kDropFromList, &game::kDropFromRow, &game::kTakeOrb, &game::kTakeBox, &game::kFoundInThing, &game::kScriptBag, &game::kScriptPockets, &game::kScriptReward, &game::kScriptMunny, &game::kScriptDrop, &game::kOpenChest, &game::kChestIsOpen, &game::kChestSetOpen, &game::kGiveItem, &game::kGiveGummi, &game::kGiveAbility, &game::kAddMunny, &game::kMunnyCounter, &game::kFoundLine, &game::kDrawFound, &game::kPickupSound, &game::kHandsAt, &game::kUnit, &game::kRandom, &game::kFadeAway, &game::kBreakDrops, &game::kThingGone, &game::kPuff, &game::kHandOver, &game::kNearThing, &game::kFadeOut, &game::kAppendText, &game::kOpenBox, &game::kShopChosenFor, &game::kShopBuy,
+                                    &game::kDropFromList, &game::kDropFromRow, &game::kTakeOrb, &game::kTakeBox, &game::kFoundInThing, &game::kScriptBag, &game::kScriptClose, &game::kScriptPockets, &game::kScriptReward, &game::kScriptMunny, &game::kScriptDrop, &game::kOpenChest, &game::kChestIsOpen, &game::kChestSetOpen, &game::kGiveItem, &game::kGiveGummi, &game::kGiveAbility, &game::kAddMunny, &game::kMunnyCounter, &game::kFoundLine, &game::kDrawFound, &game::kPickupSound, &game::kHandsAt, &game::kUnit, &game::kRandom, &game::kFadeAway, &game::kBreakDrops, &game::kThingGone, &game::kPuff, &game::kHandOver, &game::kNearThing, &game::kFadeOut, &game::kAppendText, &game::kOpenBox, &game::kShopChosenFor, &game::kShopBuy,
                                     &game::kConfigScreen, &game::kConfigHelp, &game::kGetSetting, &game::kSetSetting, &game::kMenuText, &game::kConfigActive, &game::kConfigBox, &game::kConfigBar, &game::kConfigArrow, &game::kMenuSound, &game::kTitleStep, &game::kCircleConfirms, &game::kOverOpen, &game::kOverMenu, &game::kOverList, &game::kCopyBack, &game::kCopyMake, &game::kPicture, &game::kDarken, &game::kDrawText, &game::kNewGameWindow, &game::kMenuSparkle, &game::kSparkleOn, &game::kSparkleOff, &game::kTwoPage, &game::kWidgetFree, &game::kMenuButton, &game::kMenuLine, &game::kMenuShade})
         if (!SameCode(*f)) return false;
     return true;
@@ -131,14 +131,18 @@ void OpenInBattle() {
 LONG CALLBACK LogFault(EXCEPTION_POINTERS* e) {
     static volatile LONG count = 0;
     const EXCEPTION_RECORD& r = *e->ExceptionRecord;
-    if (r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || InterlockedIncrement(&count) > 8) return EXCEPTION_CONTINUE_SEARCH;
+    // Not what programs throw and catch every day (C++, .NET, a thread's name): only what ends a game.
+    const DWORD code = r.ExceptionCode;
+    const bool deadly = code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_SINGLE_STEP || code == EXCEPTION_BREAKPOINT || code == EXCEPTION_ILLEGAL_INSTRUCTION ||
+                        code == EXCEPTION_PRIV_INSTRUCTION || code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_IN_PAGE_ERROR || code == 0xC0000374 || code == 0xC0000409;
+    if (!deadly || InterlockedIncrement(&count) > 8) return EXCEPTION_CONTINUE_SEARCH;
     HMODULE m = nullptr;
     char name[MAX_PATH] = "?";
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        static_cast<LPCWSTR>(r.ExceptionAddress), &m);
     if (m) GetModuleFileNameA(m, name, MAX_PATH);
     const char* file = std::strrchr(name, '\\');
-    Log("fault: %s+0x%llX touched 0x%llX (frame %llu)", file ? file + 1 : name,
+    Log("fault: %lX at %s+0x%llX touched 0x%llX (frame %llu)", code, file ? file + 1 : name,
         static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(r.ExceptionAddress) - reinterpret_cast<std::uintptr_t>(m)),
         r.NumberParameters > 1 ? static_cast<unsigned long long>(r.ExceptionInformation[1]) : 0ull, g_frame);
     const CONTEXT& c = *e->ContextRecord;
@@ -244,7 +248,7 @@ Pose LocalPose(std::uint32_t nowMs) {
         return p;
     if (Read<std::uint32_t>(sora + game::kStatus) & game::kBattleBit) p.flags |= kBattle;
     if (Read<std::uint32_t>(sora) & 0x4000 || !Read<std::uint32_t>(sora + game::kHeld)) p.flags |= kPlainHands;
-    p.field = (!(Read<std::uint32_t>(g_exe + game::kInCutscene) & ~game::kMatchBits) || ChestOpens()) && !Read<std::uint32_t>(g_exe + game::kInGummi);
+    p.field = (!(Read<std::uint32_t>(g_exe + game::kInCutscene) & ~game::kMatchBits) || ChestOpens() || PlaysInScene()) && !Read<std::uint32_t>(g_exe + game::kInGummi);
     p.x = Read<float>(sora + game::kPos);
     p.y = Read<float>(sora + game::kPos + 4);
     p.z = Read<float>(sora + game::kPos + 8);

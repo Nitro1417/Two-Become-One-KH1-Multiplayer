@@ -89,12 +89,14 @@ const char* GoTo(const Place& to) {
     if (to.world == Now(kWorld) && to.world == Now(kLoadedWorld)) {
         const std::uint8_t e = EntranceOf(to.room, to.entrance);
         if (e == kNoEntrance) return "that room has no entrance";
+        CloseSigns();
         // As a door's script does it (exe+0x1A8180).
         Call<EnterFn>(kEnter)(e);
         Write<std::uint32_t>(Exe() + kScriptState, Now(kScriptState) | kScriptsStop);
         return nullptr;
     }
     if (to.entrance == kNoEntrance) return "that room has no entrance";
+    CloseSigns();
     // The world's guest stays behind, as when leaving by gummi ship: with the wrong one along, scenes that expect their own
     // crash the game (from Atlantica to Neverland's clock tower). The new world adds its own.
     if (const auto characters = Read<std::uintptr_t>(Exe() + kCharacters)) {
@@ -173,6 +175,7 @@ int g_queued = 0;
 
 char g_heading[kLine] = {};    // in the slanted letters where a level-up's box says "LEVEL UP!"
 int g_theirCharacter = 0;
+Message g_shown;  // the last one that got a box
 std::uintptr_t g_ourBox = 0;  // the one that has our message, its "LEVEL UP!" see-through
 std::uint32_t g_alpha = 0, g_moves = 0;
 
@@ -192,7 +195,21 @@ void BringLevelUpBack() {
     g_ourBox = 0;
 }
 
+// A scene stops the box where it is, half slid in at the edge of the picture, for as long as the scene takes: gone at once (free,
+// as the game itself clears them). What nobody could read yet is said after the scene, but for the knock-out: he is up by then.
+void CloseForScene() {
+    if (!g_ourBox || !Read<std::uint32_t>(g_ourBox)) return;
+    const bool read = Read<std::uint32_t>(g_ourBox) >= kBoxOpen && Read<std::int32_t>(g_ourBox + kBoxAge) + kLongerFrames >= 60;
+    Write<std::uint32_t>(g_ourBox, 0);
+    Log("message: away for a scene");
+    if (read || g_queued == 4 || std::strcmp(g_shown.title, kKnockedOutTitle) == 0) return;
+    std::memmove(g_queue + 1, g_queue, g_queued * sizeof(g_queue[0]));
+    g_queue[0] = g_shown;
+    ++g_queued;
+}
+
 void ShowNext(const Pose& mine, std::uint32_t nowMs) {
+    if (!mine.field) CloseForScene();
     BringLevelUpBack();
     while (g_queued && g_queue[0].until && static_cast<std::int32_t>(nowMs - g_queue[0].until) >= 0) {
         std::memmove(g_queue, g_queue + 1, sizeof(g_queue) - sizeof(g_queue[0]));
@@ -207,7 +224,7 @@ void ShowNext(const Pose& mine, std::uint32_t nowMs) {
     for (int i = 0; i < kBoxCount; ++i)
         if (Read<std::uint32_t>(boxes + i * kBoxSize)) return;  // one is up: the game's, or ours
     static std::uint8_t title[kLine], line[2][kLine];           // the box reads them for as long as it is there
-    const Message m = g_queue[0];
+    const Message m = g_shown = g_queue[0];
     std::memmove(g_queue, g_queue + 1, sizeof(g_queue) - sizeof(g_queue[0]));
     --g_queued;
     // A name goes in the slanted letters, and who that is stands where the game has "Sora". One they have no letter for: there, as it is.
@@ -323,13 +340,15 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
         std::memcpy(name, NameOf(*peer), std::strlen(NameOf(*peer)) + 1);
         if (!joined && peer->field) joined = true, CameOrWent(name, true);
         const bool atScene = peer->holds & 32, here = peer->world == mine.world && peer->room == mine.room;
+        // The story can have moved on around our player: the same square, and only theirs has Leon on it. F6 loads it anew.
+        const bool beside = here && peer->set == mine.set;
         const bool event = !atScene && peer->flags & kAtEvent;
         if (event && !atEvent) offer = true, offerAt = nowMs;
         atEvent = event;
         // Held back until we can see it, and only while it is still of use.
         if (offer && mine.field) {
             offer = false;
-            if (nowMs - offerAt < kOfferMs && event && !dive && !here) Notice(name, "is at a story event", "press F6 to join");
+            if (nowMs - offerAt < kOfferMs && event && !dive && !beside) Notice(name, "is at a story event", "press F6 to join");
         }
         // The Dive's platforms open for both at once: who has chosen first stands before a black screen.
         const bool atPlatform = peer->flags & kLoadDone && mine.world == kDive && mine.flags & kInRoom && !here;
@@ -337,7 +356,7 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
         static WaitedFor waited;
         if (waited.Frame(atScene || atPlatform, mine.field && !Now(kMenuOpen), nowMs)) {
             if (atPlatform || chosen) Notice(name, "is waiting for you", peer->world == kDive ? "choose and go on" : nullptr, nowMs + kWaitedMs);
-            else Notice(name, "waits to start an event", here ? nullptr : "press F6 to join", nowMs + kWaitedMs);
+            else Notice(name, "waits to start an event", beside ? nullptr : "press F6 to join", nowMs + kWaitedMs);
         }
         static WentDown down;
         if (down.Frame(peer, mine)) Notice(name, "is down", FightBoss() ? "heal them to get them up" : nullptr, nowMs + kDownMs);
@@ -353,7 +372,7 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
     if (g_solo && mine.flags & kInRoom) to = g_before;
     if (F6Pressed() && (peer || g_solo)) {
         const char* why = dive && !g_solo ? "the Dive to the Heart" : CantGo(mine);
-        if (!why && to.known && to.world == mine.world && to.room == mine.room) why = "already there";
+        if (!why && to.known && to.world == mine.world && to.room == mine.room && (!peer || peer->set == mine.set)) why = "already there";
         else if (!why && !(why = GoTo(to))) return Log("roam: F6: going to world %u room %u", to.world, to.room);
         Log("roam: F6: not now: %s", why);
         if (std::strcmp(why, "already there") != 0) Notice("Co op", "You can not travel", "right now", nowMs + kRefusalMs);

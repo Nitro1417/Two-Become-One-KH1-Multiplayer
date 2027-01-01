@@ -59,6 +59,9 @@ void BackgroundInit();  // test mode without window focus or real input (kh1_bac
 bool PartnerInit();
 void PartnerFrame(const Pose* partner, const Pose& mine, std::uint32_t nowMs);  // null = nobody to show
 
+bool PlaysInScene();             // a scene to the game, but our player runs around in it (kPlayed)
+bool SpotPlays();                // that wait is for the start of one
+bool PlayWaits();                // ours is over, theirs isn't
 bool InScene();                  // a story scene is running, or a talk
 bool StoryTalks();  // to somebody, which is each player's own
 struct Matrix;
@@ -264,6 +267,7 @@ std::uint32_t SceneHeldMs();                 // how long we have waited at a sce
 std::uint32_t SpotHeldMs();                  // ... at a scene's start (SceneGate)
 bool SpotAfterPick();                        // ... the other player is still choosing their weapons: nobody goes on alone
 void SpotLeave();                            // our player doesn't want to wait: back to the last room, or on alone if there is none
+void CloseSigns();                          // a place's name by a door: our player is taken away from there, without its script
 bool RoamCanGoBack();
 bool RoamGoBack();                           // to the room we were in before this one
 std::uint32_t ComingMs(const Pose* peer);    // at a load: they aren't here yet but will come; for how long to wait
@@ -274,6 +278,7 @@ void StoryAgree();
 void RoamInit(bool solo);
 void RoamPlace(Pose* mine, std::uint32_t nowMs);   // fills in flags and entrance
 void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs);
+constexpr char kKnockedOutTitle[] = "Knocked out";
 void Notice(const char* title, const char* line1, const char* line2 = nullptr, std::uint32_t until = 0);  // shown once the player can see it
 
 }  // namespace kh1coop

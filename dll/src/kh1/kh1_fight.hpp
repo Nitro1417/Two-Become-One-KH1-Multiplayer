@@ -16,7 +16,7 @@ namespace kh1coop {
 constexpr std::uint8_t kMateOut = 0x20;  // Foe::state of Donald or Goofy: a boss has taken them out of the fight
 constexpr std::uint8_t kFoeDead = 1, kFoeSlow = 0x80;                       // Foe::state: no HP left; their game is in slow motion
 constexpr std::uint32_t kAtPlayer = 0, kExpGift = 1, kHealGift = 2, kMpGift = 3, kRoomWord = 4,
-                        kDropped = 5, kTaken = 6, kChestNews = 7, kBought = 8, kBroken = 9, kSceneGave = 10, kCastNews = 11, kGrabbed = 12;  // Hit::target when it isn't an enemy
+                        kDropped = 5, kTaken = 6, kChestNews = 7, kBought = 8, kBroken = 9, kSceneGave = 10, kCastNews = 11, kGrabbed = 12, kBossParts = 13, kTowardLeon = 14;  // Hit::target when it isn't an enemy
 
 // Riku's own sword is part of his body and stands for the Kingdom Key (1; 0: theirs is on its way). He has it in his hand when Sora
 // would have the Keyblade there, so not before he gets it. Anything else Sora holds (the dream's, the wooden one) he holds himself.
@@ -57,6 +57,7 @@ struct Hit {
     std::int32_t damage;         // or the EXP
     std::uint32_t type;
     float way[3];
+    std::int32_t part = -1;      // of the victim, as at kHitPart
     std::uint8_t attack[0x80];   // what the attack was made from: enemies look things up in it
 };
 struct HitPacket {
@@ -120,6 +121,49 @@ private:
         return news;
     }
     std::map<std::pair<int, int>, int> ahead_;
+};
+
+// Which limbs of a boss are left. Guard Armor is three models of a whole body (the trunk, loose hands, loose feet), and his own
+// script hides what is off or broken on each; the copy's script doesn't run. Kept as late as his movements are.
+struct Parts {
+    std::uint32_t id;
+    int place;
+    std::uint32_t hidden[6];  // the fields at kHiddenParts
+    bool operator==(const Parts& o) const { return id == o.id && place == o.place && !std::memcmp(hidden, o.hidden, sizeof(hidden)); }
+};
+// Guard Armor and Opposite Armor have feet and hands with HP of their own, 12% and 28% or 30% and 15% of the full HP. No other enemy's
+// program does that (all 309 looked through).
+inline bool AreLimbs(const std::int32_t (&v)[4], int max) {
+    const auto share = [max](std::int32_t x, int percent) { return std::abs(x * 100 - max * percent) <= 100; };
+    return max >= 100 && v[0] == v[1] && v[2] == v[3] && ((share(v[0], 12) && share(v[2], 28)) || (share(v[0], 30) && share(v[2], 15)));
+}
+
+// Enemies beaten while the other player is somewhere else, to be told to them: what both are there for, both games count.
+class BeatenAlone {
+public:
+    int Frame(int place, bool apart, int here) {
+        if (place != place_) place_ = place, here_ = 0;
+        const int more = here > here_ ? here - here_ : 0;
+        here_ = here;
+        return apart ? more : 0;
+    }
+
+private:
+    int place_ = -1, here_ = 0;
+};
+class PartsLine {
+public:
+    void Push(const Parts& p, std::uint32_t at) { if (next_.size() < 64) next_.push_back({at, p}); }
+    void Clear() { next_.clear(), now_.clear(); }
+    const Parts* Of(std::uint32_t id, std::uint32_t nowMs) {
+        while (!next_.empty() && static_cast<std::int32_t>(nowMs - next_.front().first) >= 0) now_[next_.front().second.id] = next_.front().second, next_.pop_front();
+        const auto it = now_.find(id);
+        return it == now_.end() ? nullptr : &it->second;
+    }
+
+private:
+    std::deque<std::pair<std::uint32_t, Parts>> next_;
+    std::map<std::uint32_t, Parts> now_;
 };
 
 // A boss fight lasts while a boss stands, and then for as long as the battle goes on (one that is away between two phases).

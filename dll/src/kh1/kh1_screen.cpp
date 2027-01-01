@@ -143,6 +143,7 @@ void ScreenLetters(const char* text, int x, int y, int size, std::uint32_t colou
 }
 
 void ScreenDrawLines(const Screen& s, const ScreenLines& p) {
+    if (!s.title[0]) return;  // only black yet
     const bool ask = s.kind == Screen::kAsk;
     const int size = Read<int>(Exe() + game::kLetterSize);
     char text[96];
@@ -165,7 +166,7 @@ void ScreenInit() {
 
 void ScreenShow(const Screen& s) {
     static Screen last;
-    if (s.kind != last.kind || (s.kind != Screen::kNone && std::wcscmp(s.title, last.title))) Log("screen: %ls", s.kind == Screen::kNone ? L"gone" : s.title);
+    if (s.kind != last.kind || (s.kind != Screen::kNone && std::wcscmp(s.title, last.title))) if (s.kind == Screen::kNone || s.title[0]) Log("screen: %ls", s.kind == Screen::kNone ? L"gone" : s.title);
     last = s;
     AcquireSRWLockExclusive(&g_lock);
     g_wanted = s;

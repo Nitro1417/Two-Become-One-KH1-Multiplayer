@@ -110,6 +110,8 @@ void TestMeter() {
 }
 
 int main() {
+    Check(StillLocked(0x38, false, 0) == 8 && StillLocked(0x38, true, 8) == 8, "past the Dive talking and items are open, magic isn't yet");
+    Check(StillLocked(0x38, true, 0) == 0 && StillLocked(0, true, 0x38) == 0 && StillLocked(0x108, true, 0) == 0x100, "what one can use the other can");
     Check(MotionShown(2, true) == 0 && MotionShown(3, true) == 0 && MotionShown(2, false) == 2 && MotionShown(0x75, true) == 0x75, "who opens the menu in the middle of a run stands there");
     TestMeter();
     TestRetarget();

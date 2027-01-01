@@ -14,6 +14,7 @@ namespace {
 
 using namespace game;
 
+constexpr std::uint32_t kSpotSaysMs = 300;    // both there at about the same time: black for a moment, no words that only flash
 constexpr std::uint32_t kWaitShownMs = 1000;  // a short wait says nothing
 constexpr std::uint32_t kSpotPickMs = 500;    // ... nor is one that got us to the scene
 constexpr std::uint32_t kNoPickMs = 1500;     // a press meant for the fight is no choice
@@ -76,20 +77,22 @@ void WatchFrame(std::uint32_t nowMs) {
         g_upSince = 0;
         const std::uint32_t pressed = TakeButtons(), back = Call<bool(__fastcall*)()>(kCircleConfirms)() ? 0x4000 : 0x2000;
         const std::uint32_t spot = state == LinkWatch::kConnected ? SpotHeldMs() : 0;
-        if (spot >= kSpotPickMs && pressed & back) SpotLeave();
+        if (spot >= kSpotPickMs && pressed & back && !SpotPlays()) SpotLeave();
         const bool scene = SceneHeldMs() || StillInScene(LinkNewest());
         if (spot) {  // nothing of it may be seen before, so at once
             s.kind = Screen::kWait, s.black = true;
+            if (spot < kSpotSaysMs) return ScreenShow(s);
             const Pose* peer = LinkNewest();
             const bool after = SpotAfterPick();
             std::swprintf(s.title, 80, after ? L"Waiting on %hs to choose" : peer && peer->holds & 32 ? L"%hs is waiting at another story event" : L"Waiting on %hs to come here too", PeerName());
-            if (after) std::swprintf(s.line, 80, L"You'll continue together");
+            if (SpotPlays()) std::swprintf(s.title, 80, L"Waiting on %hs to get ready", PeerName());
+            if (after || SpotPlays()) std::swprintf(s.line, 80, SpotPlays() ? L"You'll start together" : L"You'll continue together");
             else std::swprintf(s.line, 80, L"%ls: %ls", back == 0x2000 ? L"B / Circle" : L"A / Cross", RoamCanGoBack() ? L"go back to the last room" : L"go on alone");
         } else if ((std::max)(LoadHeldMs(), SceneHeldMs()) >= kWaitShownMs && state == LinkWatch::kConnected) {
             s.kind = Screen::kWait;
             const Pose* peer = LinkNewest();
             const bool asked = peer && ComingMs(peer) && OwnDive(peer->world, peer->room);  // the three questions
-            std::swprintf(s.title, 80, asked ? L"Waiting on %hs to choose" : scene ? L"Waiting on %hs to finish the scene" : ComingMs(peer) ? L"Waiting on %hs to come here too" : L"Waiting on %hs to load in", PeerName());
+            std::swprintf(s.title, 80, asked ? L"Waiting on %hs to choose" : PlayWaits() ? L"Waiting on %hs to finish too" : scene ? L"Waiting on %hs to finish the scene" : ComingMs(peer) ? L"Waiting on %hs to come here too" : L"Waiting on %hs to load in", PeerName());
             std::swprintf(s.line, 80, L"You'll continue together");
         }
     }

@@ -66,6 +66,12 @@ void Hits() {
     HitPacket p {};
     for (int i = 0; i < 20; ++i) a.Add(h);
     Check(a.Fill(&p) <= 1200 && p.count == kHitsInPacket, "a packet stays small");
+    Check(Hit {}.part == -1, "a hit strikes no part in particular unless it says so");
+    HitLine d(444), e(555);
+    Hit limb {}; limb.part = 104; d.Add(limb);
+    int part = 0;
+    d.Fill(&p), e.Hear(p, [&](const Hit& got) { part = got.part; });
+    Check(part == 104, "which limb was struck arrives with the hit");
 }
 
 Foe At(float x, std::uint8_t gen = 1) {
@@ -156,6 +162,35 @@ static void Exp() {
     Check(exp == 70, "another save: nothing is owed");
 }
 
+void Limbs() {
+    PartsLine l;
+    const Parts whole {0x3000B, 7, {}}, broken {0x3000B, 7, {8, 0x20, 0x10, 0x150, 0x540, 0x12}}, hands {0x3000A, 7, {0x1F}};
+    l.Push(whole, 100), l.Push(hands, 100), l.Push(broken, 200);
+    Check(!l.Of(0x3000B, 99), "limbs: nothing is known before the first word of them");
+    Check(l.Of(0x3000B, 150) && *l.Of(0x3000B, 150) == whole && *l.Of(0x3000A, 150) == hands, "limbs: each part of a boss has its own");
+    Check(*l.Of(0x3000B, 200) == broken && *l.Of(0x3000B, 9000) == broken && !l.Of(0x30009, 9000), "limbs: a broken one goes when its time has come, and stays away");
+    l.Clear();
+    Check(!l.Of(0x3000B, 9000), "limbs: another room, another boss");
+    l.Push(broken, 5);
+    Check(!l.Of(0x3000B, 0xFFFFFFF0u) && l.Of(0x3000B, 6), "limbs: the clock may start over");
+    const std::int32_t his[4] = {84, 84, 196, 196}, twice[4] = {168, 168, 392, 392}, none[4] = {};
+    const std::int32_t opposite[4] = {270, 270, 135, 135};
+    Check(AreLimbs(his, 700) && AreLimbs(opposite, 900) && !AreLimbs(his, 1400) && !AreLimbs(twice, 700) && !AreLimbs(opposite, 700) && !AreLimbs(none, 700) && !AreLimbs(none, 0), "limbs: their HP are multiplied once, and only his");
+    static_assert(sizeof(Parts) <= sizeof(Hit::attack));
+    const std::uint32_t kinds[] = {kAtPlayer, kExpGift, kHealGift, kMpGift, kRoomWord, kDropped, kTaken, kChestNews, kBought, kBroken, kSceneGave, kCastNews, kGrabbed, kBossParts, kTowardLeon};
+    bool own = true;
+    for (const auto& a : kinds)
+        for (const auto& b : kinds) own &= &a == &b || a != b;
+    Check(own, "every kind of word between the games has a number of its own");
+}
+
+void Leon() {
+    BeatenAlone t;
+    Check(!t.Frame(7, true, 0) && t.Frame(7, true, 2) == 2 && !t.Frame(7, true, 2), "toward Leon: two beaten alone are told once");
+    Check(!t.Frame(7, false, 4) && t.Frame(7, true, 5) == 1, "toward Leon: beaten together, both have counted them");
+    Check(!t.Frame(8, true, 0) && t.Frame(8, true, 1) == 1 && t.Frame(9, true, 1) == 1, "toward Leon: the next room counts from nothing");
+}
+
 int main() {
     Check(!RikusSword(false, 1) && !RikusSword(false, 0) && RikusSword(true, 1) && RikusSword(true, 0) && !RikusSword(true, 2) && !RikusSword(true, 5) && !RikusSword(true, 6),
           "Riku's sword: only where Sora has the Kingdom Key in his hand");
@@ -163,7 +198,7 @@ int main() {
           "a Shadow is as flat here as it is there");
     Check(MotionUp(false, false) == kStands && MotionUp(false, true) == kFlies && MotionUp(true, false) == kGetsUp, "getting up: only a motion his set has");
     Exp();
-    Rooms(), Hits(), Foes(), Bosses(), Words();
+    Rooms(), Hits(), Foes(), Bosses(), Words(), Limbs(), Leon();
     std::printf(g_failures ? "FAILED (%d)\n" : "PASS\n", g_failures);
     return g_failures != 0;
 }

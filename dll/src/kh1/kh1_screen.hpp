@@ -54,6 +54,7 @@ inline void ScreenDraw(HDC dc, int w, int h, const Screen& s, unsigned long long
     HBRUSH back = CreateSolidBrush(ask ? RGB(14, 18, 44) : RGB(0, 0, 0));
     FillRect(dc, &all, back);
     DeleteObject(back);
+    if (!s.title[0]) return;  // only black yet
     SetBkMode(dc, TRANSPARENT);
     ScreenText(dc, s.title, {0, u * 8 / 100, w, u * 48 / 100}, u * 26 / 100, FW_SEMIBOLD, RGB(240, 240, 245));
     const int dots = u * 60 / 100, size = (std::max)(4, u / 14), lit = static_cast<int>(ms / 400 % 3);

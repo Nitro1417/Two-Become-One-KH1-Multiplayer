@@ -183,7 +183,15 @@ constexpr int kSavedSize = 0x16C00;
 constexpr std::uintptr_t kMoney = 0x2E1F4D8;       // pointer; at +0x1C munny, u32
 constexpr std::uintptr_t kStoryA = 0x2DE9F60, kStoryB = 0x2DEAF60;
 constexpr int kStoryASize = 0xA80, kStoryBSize = 0x400;
+// What brings Leon into Traverse Town's First District: three rooms seen (variables 108 to 10A, one story like the rest), or five
+// enemies beaten in all: 10B has those of this room, 10C those of the rooms before it, both the player's own (kOwnCounts).
+// A variable below 900 is the byte at kStoryA + its number, one from B00 on at kStoryA + its number - 200.
+constexpr std::uintptr_t kLeonBeaten = kStoryA + 0x10C;          // u8
+constexpr std::uintptr_t kBeatenHere = 0x2382930;                // i32: enemies beaten in this room
+constexpr std::uintptr_t kTownStep = kStoryA + 0x904;            // u8: how far Traverse Town is; 10 to 19 while this counts
+constexpr int kTown = 3, kLeonFrom = 10, kLeonComes = 20;
 constexpr std::uintptr_t kSpeed = 0x233FBE4;         // float: how fast the game goes, 1 = as ever. A beaten boss's script sets 0.1
+constexpr std::uintptr_t kRaftName = 0x2DEAA31;     // in the game's own letters, 0 at its end
 constexpr std::uintptr_t kRoomSets = 0x2DEB3CC;     // u8 per room of every world: its version
 constexpr int kRoomSetsSize = 0xEC;
 constexpr std::uint32_t kDive = 0;                  // world: Dive to the Heart
@@ -246,6 +254,9 @@ constexpr Function kDrawFace {0x27F470, {0x40, 0x55, 0x56, 0x41, 0x56, 0x48, 0x8
 constexpr Function kUpload {0xF9DB0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0x62, 0x3A}, "texture to the card"};
 constexpr int kLastHitBy = 0x7C;                     // u32: handle
 constexpr int kHitDamage = 0x08, kHitType = 0x0C, kHitFrom = 0x04, kHitWay = 0x10, kHitAttack = 0x2C;  // i32, u32, handle, float x y z 1, handle
+// Which part of the victim was struck, -1: none in particular. The game fills it in only after kMakeHit has returned. Cerberus,
+// Jafar, the Armors and others go by it: a limb of theirs loses HP of its own. (0x24 counts the victim's hits in a row: kNewHit's job.)
+constexpr int kHitPart = 0x20;                       // i32
 constexpr std::uint32_t kHitIgnored = 0x20;          // of a hit's flags, its first field
 constexpr std::uint32_t kHitKind = 0x3C0, kHitCures = 0xB << 6;  // of a hit's type, which an attack has as well
 constexpr std::uint32_t kHitWaits = 0xF800;          // of a hit's type: how many frames later it counts
@@ -254,6 +265,7 @@ constexpr int kAttackBy = 0x34, kAttackType = 0x30, kAttackSize = 0x80;  // of a
 // time and let them get up; HP from anywhere does too. Sora at 0 HP is a Game Over instead, unless the game's own switch is on.
 constexpr int kAilments = 0x88;                      // of an actor, u32
 constexpr std::uint32_t kWind = 8, kFalling = 0x10, kKnockedOut = 0x20;  // kWind: Aero
+constexpr std::uint32_t kNoHits = 0x200;             // of an actor's first word: the hits on them are thrown away
 constexpr int kOutFor = 0x3E4;                       // float: frames until they get up
 constexpr std::uintptr_t kRules = 0x2D22D30;         // pointer to the numbers fights go by
 constexpr int kRuleOutFor = 0x7C;                    // a byte for each character: seconds knocked out; Sora's is 0
@@ -297,6 +309,11 @@ constexpr Function kFillMenu {0x294220, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x8
 constexpr Function kDrawCommand {0x27A920, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}, "draw a command's name"};
 constexpr std::uint32_t kTakenBit = 0x10000000;      // of kStatus: one of the party a boss has taken out of the fight (the Phantom's curse)
 constexpr Function kTakeOut {0x2BB310, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x09, 0xE8, 0xA3, 0xFA, 0x0C}, "out of the fight"};  // (handle of the one): of an enemy's script
+// Of an actor, a bit for each of its model's parts: which can't be hit, and five for how it is drawn. Written by a boss's script.
+constexpr int kHiddenParts[] = {0x9C, 0x38C, 0x390, 0x3A4, 0x3A8, 0x3AC};
+// A boss's script: the actor has its handle, and it has a pointer to its own numbers. In Guard Armor's: what each foot and hand starts
+// with, and the handle of what his three parts share, which has what is left of them.
+constexpr int kBrain = 0x144, kBrainNumbers = 0x30, kLimbsFull = 0x2C, kLimbsShared = 0x10, kLimbsLeft = 0x14;
 constexpr std::uint32_t kBeatenBit = 0x80000;         // of kStatus: its script has called it beaten. A boss may have 1 HP left then
 constexpr int kFirstFoe = 300, kLastFoe = 599;       // a record's kRecChar
 constexpr std::uintptr_t kAreaSpawn = 0x2AACD0;      // puts out the enemies of the areas Sora is in, up to +0x400
@@ -396,6 +413,10 @@ constexpr Function kScriptBag {0x1AC700, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x
 constexpr Function kScriptPockets {0x1AEE50, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x7C, 0x24, 0x10, 0x48, 0x63}, "script: into the pockets"};  // item, whose; leaves 1 = no room
 constexpr Function kScriptReward {0x1B13E0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x63, 0x81, 0x94, 0x01, 0x00}, "script: a reward"};  // its number
 constexpr Function kScriptDrop {0x1B1000, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B, 0x05, 0x7B, 0x3A, 0x3A}, "script: a drop"};  // row of the table, place
+constexpr Function kScriptClose {0x1B8100, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x63, 0x81, 0x94, 0x01, 0x00}, "script: close a window"};  // its number
+constexpr std::uintptr_t kWindowStates = 0x237F4F0, kWindowNumbers = 0x2380520;  // u8 x 4: 0 = closed; the numbers scripts know them by
+constexpr int kWindowCount = 4, kThreadSize = 0x360;
+constexpr int kThreadOf = 0;                       // u32: the id of who or what the script belongs to, 0 = the room
 constexpr int kThreadAt = 0x190;                   // u32: which instruction of the room's file it is at
 constexpr Function kScriptMunny {0x1AF190, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0x42, 0x1F}, "script: munny"};  // how much
 

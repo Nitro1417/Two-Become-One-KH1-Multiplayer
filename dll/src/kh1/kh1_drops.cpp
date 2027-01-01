@@ -260,7 +260,21 @@ void HandOver(std::uintptr_t thing, Leaves how, F run) {
 void __fastcall HookHandOver(std::uintptr_t thing, std::uintptr_t who) { HandOver(thing, kFades, [&] { g_handOver(thing, who); }); }
 void __fastcall HookNear(std::uintptr_t thing) { HandOver(thing, kIsTaken, [&] { g_near(thing); }); }
 
+std::uintptr_t ThingHere(std::uint32_t id) {
+    for (int i = 0; i < kActorCount; ++i) {
+        const std::uintptr_t a = Exe() + kActors + static_cast<std::uintptr_t>(i) * kActorSize;
+        if (Here(a) && Read<std::uint32_t>(a + kId) == id) return a;
+    }
+    return 0;
+}
+
 void TheyBroke(const Broken& b) {
+    if (b.how == kPicked) {
+        const std::uintptr_t a = b.drop.place == PlaceNow() && !RoomCloses() ? ThingHere(b.thing) : 0;
+        if (a && b.drop.at[3] && Given::Apart(Read<float>(a + kPos) - b.drop.at[0], Read<float>(a + kPos + 8) - b.drop.at[2])) return;  // ours, not theirs
+        if (a) Log("drops: %X goes, the other player picked it up", b.thing), Call<void(__fastcall*)(std::uintptr_t)>(kRemove)(a);
+        return;
+    }
     if (b.how == kEmpty) {
         if (b.drop.place != PlaceNow() || RoomCloses()) return;
         for (int i = 0; i < kActorCount; ++i) {
@@ -470,38 +484,87 @@ std::int32_t OnStack(std::uintptr_t thread, int below) {
 void Drop(std::uintptr_t thread, int n) { Write<std::int32_t>(thread + kThreadTop, Read<std::int32_t>(thread + kThreadTop) - n); }
 std::uint8_t* InBag(int item) { return reinterpret_cast<std::uint8_t*>(Read<std::uintptr_t>(Exe() + kCharacters) + kBag + item); }
 
+// What our player picks up by a script lies there for the other one until they load the room again, with nothing in it for them: as
+// soon as the script has taken it away here it goes there too.
+struct Picked {
+    std::uint32_t thing, at;
+    int place;
+    std::int16_t x, z;
+};
+Picked g_picked[4] = {};
+constexpr std::uint32_t kThings = 4, kBeings = 2;  // the upper half of their ids; the island's fish are beings
+void WhereItLies(Given& g) {  // its script may have taken it away already: it is still in the list then
+    if (g.of >> 16 != kThings) return;
+    std::uintptr_t a = ThingHere(g.of);
+    for (int i = 0; i < kActorCount && !a; ++i)
+        if (const std::uintptr_t x = Exe() + kActors + static_cast<std::uintptr_t>(i) * kActorSize; Read<std::uint32_t>(x + kId) == g.of) a = x;
+    if (a) g.x = static_cast<std::int16_t>(Read<float>(a + kPos)), g.z = static_cast<std::int16_t>(Read<float>(a + kPos + 8));
+}
+void Picks(const Given& g) {
+    const std::uint32_t thing = g.of;
+    if (thing >> 16 != kThings && (thing >> 16 != kBeings || InScene())) return;  // in a scene people leave for other reasons
+    static int next = 0;
+    for (const Picked& p : g_picked)
+        if (p.thing == thing) return;
+    g_picked[next++ % 4] = {thing, GetTickCount(), PlaceNow(), g.x, g.z};
+}
+void TellPicked() {
+    constexpr std::uint32_t kGoesMs = 20000, kAwayMs = 500;  // its script may have more to say first; a scene after it doesn't count
+    static std::uint32_t last = 0;
+    const std::uint32_t now = GetTickCount();
+    const bool back = now - last > kAwayMs;
+    last = now;
+    for (Picked& p : g_picked) {
+        if (!p.thing) continue;
+        if (back) p.at = now;
+        if (p.place != PlaceNow() || now - p.at > kGoesMs) { p = {}; continue; }
+        if (ThingHere(p.thing)) continue;
+        Broken b {};
+        b.thing = p.thing, b.how = kPicked;
+        b.drop.id = 1, b.drop.place = static_cast<std::uint16_t>(p.place), b.drop.mode = kFromRow;
+        b.drop.at[0] = p.x, b.drop.at[2] = p.z, b.drop.at[3] = p.x || p.z ? 1.0f : 0.0f;
+        if (LinkNewest()) Tell(kBroken, b);
+        Log("drops: %X is picked up here", p.thing);
+        p = {};
+    }
+}
+
 bool OursToGive(Given g) {  // false: our player has had it, from the other one
     if (!g_on || !Valid(g) || FindsAreOwn()) return true;
-    g.place = static_cast<std::uint16_t>(PlaceNow());
+    g.place = static_cast<std::uint16_t>(PlaceNow()), g.set = static_cast<std::uint8_t>(Read<std::uint32_t>(Exe() + kRoomSet));
+    WhereItLies(g);
+    if (g.count > 0) Picks(g);
     const SceneGifts::Way way = g_gifts.Ours(g, GetTickCount());
     if (way == SceneGifts::kGiveAndTell && LinkNewest()) Tell(kSceneGave, g);
-    Log("drops: a script gives (%u, 0x%X, %d)%s", g.kind, g.what, g.count,
+    Log("drops: a script of %X gives (%u, 0x%X, %d) at %X%s", g.of, g.kind, g.what, g.count, g.at,
         way == SceneGifts::kGive ? ", as in the other game" : way == SceneGifts::kNothing ? ": we have had that from the other player" : "");
     return way != SceneGifts::kNothing;
 }
+std::uint32_t At(std::uintptr_t thread) { return Read<std::uint32_t>(thread + kThreadAt); }
+std::uint32_t Of(std::uintptr_t thread) { return Read<std::uint32_t>(thread + kThreadOf); }
 bool IsItem(int item, int count) { return item > 0 && item <= kLastItem && count >= -99 && count <= 99; }
 
 std::uint64_t __fastcall HookScriptBag(std::uintptr_t t, std::uintptr_t x) {
     const int item = OnStack(t, 1), count = OnStack(t, 0);
-    if (!IsItem(item, count) || OursToGive({0, kChestItem, kGaveToBag, static_cast<std::uint16_t>(item), static_cast<std::int16_t>(count)})) return g_scriptBag(t, x);
+    if (!IsItem(item, count) || OursToGive({0, kChestItem, kGaveToBag, static_cast<std::uint16_t>(item), static_cast<std::int16_t>(count), 0, 0, At(t), Of(t)})) return g_scriptBag(t, x);
     return Drop(t, 2), kOpNext;
 }
 std::uint64_t __fastcall HookScriptPockets(std::uintptr_t t, std::uintptr_t x) {
     const int item = OnStack(t, 1);
     const std::uint8_t whose = OnStack(t, 0) ? kGaveToBag : 0;
-    if (!IsItem(item, 1) || OursToGive({0, kChestItem, whose, static_cast<std::uint16_t>(item), 1})) return g_scriptPockets(t, x);
+    if (!IsItem(item, 1) || OursToGive({0, kChestItem, whose, static_cast<std::uint16_t>(item), 1, 0, 0, At(t), Of(t)})) return g_scriptPockets(t, x);
     Drop(t, 1);
     Write<std::int32_t>(t + kThreadStack + 4 * static_cast<std::intptr_t>(Read<std::int32_t>(t + kThreadTop)), 0);
     return kOpNext;
 }
 std::uint64_t __fastcall HookScriptReward(std::uintptr_t t, std::uintptr_t x) {
     const int number = OnStack(t, 0);
-    if (number < 0 || number >= 0x400 || OursToGive({0, kChestReward, 0, static_cast<std::uint16_t>(number), 1})) return g_scriptReward(t, x);
+    if (number < 0 || number >= 0x400 || OursToGive({0, kChestReward, 0, static_cast<std::uint16_t>(number), 1, 0, 0, At(t), Of(t)})) return g_scriptReward(t, x);
     return Drop(t, 1), kOpNext;
 }
 std::uint64_t __fastcall HookScriptMunny(std::uintptr_t t, std::uintptr_t x) {
     const int much = OnStack(t, 0);
-    if (much <= 0 || much > 0x7FFF || OursToGive({0, kChestMunny, 0, 0, static_cast<std::int16_t>(much)})) return g_scriptMunny(t, x);
+    if (much <= 0 || much > 0x7FFF || OursToGive({0, kChestMunny, 0, 0, static_cast<std::int16_t>(much), 0, 0, At(t), Of(t)})) return g_scriptMunny(t, x);
     return Drop(t, 1), kOpNext;
 }
 
@@ -677,6 +740,7 @@ void DropsFrame(const Pose& mine) {
     if (g_on && GetTickCount() - told >= 60) told = GetTickCount(), TellTaken();
     static int place = -1;
     if (place != PlaceNow() || !Read<std::uintptr_t>(Exe() + kSoraActor)) place = PlaceNow(), g_things.Clear(), g_scripts.Clear();  // a room as new
+    if (g_on && mine.field) TellPicked();
     Given gift;
     while (g_on && g_gifts.Pay(PlaceNow(), mine.field && Sora(), GetTickCount(), &gift)) ForGood([&] { TheyWereGiven(gift); });
     if (!g_owed.empty() && mine.field && Sora()) ForGood(PayOwed);

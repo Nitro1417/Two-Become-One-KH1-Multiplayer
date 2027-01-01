@@ -58,6 +58,8 @@ struct Slot {
     bool fell = false;    // Donald or Goofy, knocked out in their game while ours followed
     bool scaled = false;  // its HP have been multiplied
     bool beaten = false;  // it gave its EXP
+    Parts parts {};       // as last told to the other game
+    std::uint32_t partsAt = 0;
     int gaveHp = -1, gaveMp = -1;  // Donald's or Goofy's, as last written here from their game
     Foe now {};
 };
@@ -69,6 +71,8 @@ FoeBuffer g_foes;
 std::uint8_t g_gen = 0;
 std::uint32_t g_now = 0, g_roomSince = 0;
 int g_place = -1;
+BeatenAlone g_alone;
+PartsLine g_parts;     // of the bosses their game runs
 int g_times = 1;       // the host's Enemy HP
 std::map<std::uint32_t, std::uint8_t> g_done;       // the last of each record we have seen the end of
 std::map<std::uint32_t, std::pair<Foe, std::uint32_t>> g_lastWords;  // beaten and away before we could say so; until when we do
@@ -159,6 +163,7 @@ std::uintptr_t Land(const Hit& h, std::uintptr_t victim, std::uintptr_t by) {
     Write<std::uint32_t>(rec + kHitFrom, by ? HandleOf(by) : 0);
     std::memcpy(reinterpret_cast<void*>(rec + kHitWay), h.way, sizeof(h.way));
     Write<float>(rec + kHitWay + 12, 1.0f);
+    Write<std::int32_t>(rec + kHitPart, h.part);
     Write<std::uint32_t>(rec + kHitAttack, HandleOf(from));
     return rec;
 }
@@ -171,6 +176,18 @@ Hit Told(std::uintptr_t rec, std::uint32_t target, std::uint8_t gen, std::uint32
     std::memcpy(h.way, reinterpret_cast<const void*>(rec + kHitWay), sizeof(h.way));
     if (const std::uintptr_t a = FromHandle(Read<std::uint32_t>(rec + kHitAttack))) std::memcpy(h.attack, reinterpret_cast<const void*>(a), sizeof(h.attack));
     return h;
+}
+
+// Our last hit on an enemy of theirs. It is told once the game has written where it struck.
+std::uintptr_t g_freshRec = 0;
+Hit g_fresh {};
+void TellFresh() {
+    if (!g_freshRec) return;
+    g_fresh.part = Read<std::int32_t>(g_freshRec + kHitPart);
+    g_freshRec = 0;
+    if (!g_hits) return;
+    g_hits->Add(g_fresh);
+    if (g_log) Log("fight: we hit %X/%u for %d (type %X, part %d)", g_fresh.target, g_fresh.gen, g_fresh.damage, g_fresh.type, g_fresh.part);
 }
 
 void DropHits(std::uintptr_t a) {
@@ -200,6 +217,35 @@ void KeepEnding(std::uintptr_t a, Slot& s) {
     if (++s.ends % 10 == 0) LetEnd(a, s);
 }
 
+// His script works the limbs' HP out as he appears, before anybody can multiply his own.
+void ScaleLimbs(std::uintptr_t a, int max) {
+    const std::uintptr_t brain = FromHandle(Read<std::uint32_t>(a + kBrain)), own = brain ? Read<std::uintptr_t>(brain + kBrainNumbers) : 0;
+    if (!own) return;
+    const auto times = [max](std::uintptr_t at) {
+        std::int32_t v[4];
+        std::memcpy(v, reinterpret_cast<const void*>(at), sizeof(v));
+        if (!AreLimbs(v, max)) return false;
+        for (std::int32_t& x : v) x *= EnemyHp();
+        std::memcpy(reinterpret_cast<void*>(at), v, sizeof(v));
+        return true;
+    };
+    if (!times(own + kLimbsFull)) return;
+    const std::uintptr_t shared = FromHandle(Read<std::uint32_t>(own + kLimbsShared));
+    const bool left = shared && times(shared + kLimbsLeft);
+    Log("fight: a boss's feet and hands have %d times the HP too%s", EnemyHp(), left ? "" : " (told before)");
+}
+
+void ScaleHp(std::uintptr_t a, Slot& s) {
+    const std::uintptr_t n = Numbers(a);
+    const int hp = n ? Read<std::int32_t>(n + kNumHp) : 0, max = n ? Read<std::int32_t>(n + kNumMaxHp) : 0;
+    if (g_log) Log("fight: %X/%u is somebody %d, HP %d/%d x%d, step %d", s.id, s.gen, WhoIs(a), hp, max, EnemyHp(), s.steps);
+    if (max <= 0 && s.steps <= 1) return;  // not worked out yet
+    s.scaled = true;
+    if (!n || s.copy || EnemyHp() < 2) return;
+    SetHp(a, hp * EnemyHp(), max * EnemyHp());
+    if (IsBoss(WhoIs(a))) ScaleLimbs(a, max);
+}
+
 void Follow(std::uintptr_t a, Slot& s) {
     const Foe& f = s.now;
     const float yaw = f.yaw / 10000.0f;
@@ -216,6 +262,8 @@ void Follow(std::uintptr_t a, Slot& s) {
     Write<std::uint32_t>(a, WithShown(Read<std::uint32_t>(a), f.shown, IsFoe(a) && IsBoss(WhoIs(a))));
     SetHp(a, IsFoe(a) && IsBoss(WhoIs(a)) && !(f.state & kFoeDead) ? (std::max<int>)(f.hp, 1) : f.hp, f.maxHp);  // at 0 it feels no hit
     DropHits(a);
+    if (const Parts* p = IsFoe(a) && IsBoss(WhoIs(a)) ? g_parts.Of(Read<std::uint32_t>(a + kId), g_now) : nullptr; p && p->place == g_place)
+        for (int k = 0; k < 6; ++k) Write(a + kHiddenParts[k], p->hidden[k]);
     if (s.motion == f.motion && s.count == f.motionCount) return;
     s.motion = f.motion, s.count = f.motionCount;
     Call<MotionFn>(kPlayMotion)(a, f.motion, kBlend);
@@ -230,7 +278,7 @@ void __fastcall HookStep(std::uintptr_t a) {
     if (!g_on || i < 0 || !IsFoe(a)) return g_step(a);
     const PreyScope prey(a);
     Slot& s = SlotOf(i);
-    ++s.steps;
+    if (++s.steps == 1 && IsBoss(WhoIs(a))) ScaleHp(a, s);  // before his script works out each limb's HP from them
     // The other player left while he was falling: here he has yet to take his last hit.
     if (s.falling && !g_run.Follows() && IsBoss(WhoIs(a))) {
         s.falling = false;
@@ -321,6 +369,7 @@ bool IsBarrel(std::uintptr_t a) {
 }
 
 std::uintptr_t __fastcall HookMakeHit(std::uintptr_t attack, std::uintptr_t victim) {
+    TellFresh();
     if (!g_on) return g_makeHit(attack, victim);
     const std::uintptr_t by = FromHandle(Read<std::uint32_t>(attack + kAttackBy)), them = PartnerActor();
     const int i = IndexOf(victim), j = IndexOf(by);
@@ -350,11 +399,7 @@ std::uintptr_t __fastcall HookMakeHit(std::uintptr_t attack, std::uintptr_t vict
             // A barrel goes off in the game of whoever broke it, and only there.
             if (!s.copy || (by != Sora() && !IsBarrel(by))) return ForNothing(g_makeHit(attack, victim));
             const std::uintptr_t rec = g_makeHit(attack, victim);
-            if (rec && g_hits) {
-                const Hit h = Told(rec, s.id, s.gen, 0);
-                g_hits->Add(h);
-                if (g_log) Log("fight: we hit %X/%u for %d (type %X)", s.id, s.gen, h.damage, h.type);
-            }
+            if (rec) g_fresh = Told(rec, s.id, s.gen, 0), g_freshRec = rec;
             return rec;
         }
         if (j >= 0 && IsFoe(by)) return ForNothing(g_makeHit(attack, victim));  // whom theirs hit, they say
@@ -427,6 +472,43 @@ int __fastcall HookTell(int a, int b) {
     return g_tell(a, b);
 }
 
+// Only while it counts.
+bool LeonStillComes() {
+    const int step = Read<std::uint8_t>(Exe() + kTownStep);
+    return step >= kLeonFrom && step < kLeonComes;
+}
+void TellTowardLeon(const Pose& mine, bool apart) {
+    const int n = mine.field ? g_alone.Frame(g_place, apart, Read<std::int32_t>(Exe() + kBeatenHere)) : 0;
+    if (!n || mine.world != kTown || !LeonStillComes()) return;
+    Hit h {};
+    h.target = kTowardLeon, h.damage = n;
+    g_hits->Add(h);
+}
+void HearTowardLeon(int n) {
+    if (!LeonStillComes() || n < 1 || n > 20) return;
+    const int all = std::min(Read<std::uint8_t>(Exe() + kLeonBeaten) + n, 100);
+    Write<std::uint8_t>(Exe() + kLeonBeaten, static_cast<std::uint8_t>(all));
+    Log("story: toward Leon: the other player beat %d elsewhere, %d now without this room's", n, all);
+}
+
+// A boss loses a limb, or takes his hands off.
+void TellParts() {
+    for (int i = 0; i < kActorCount; ++i) {
+        const std::uintptr_t a = Actor(i);
+        if (!IsFoe(a) || !IsBoss(WhoIs(a))) continue;
+        Slot& s = SlotOf(i);
+        Parts p {Read<std::uint32_t>(a + kId), g_place};
+        bool any = false;
+        for (int k = 0; k < 6; ++k) any |= (p.hidden[k] = Read<std::uint32_t>(a + kHiddenParts[k])) != 0;
+        if (p == s.parts && (!any || g_now - s.partsAt < 3000)) continue;  // once more now and then: they may have just come
+        s.parts = p, s.partsAt = g_now;
+        Hit h {};
+        h.target = kBossParts;
+        std::memcpy(h.attack, &p, sizeof(p));
+        g_hits->Add(h);
+    }
+}
+
 int Find(std::uint32_t id) {
     for (int i = 0; i < kActorCount; ++i)
         if (Here(Actor(i)) && Read<std::uint32_t>(Actor(i) + kId) == id) return i;
@@ -451,6 +533,12 @@ void Take(const Hit& h) {
     if (h.target == kCastNews) return CastHeard(h.attack);
     if (h.target == kGrabbed) return GrabHeard(h.attack);
     if (h.target >= kDropped && h.target <= kSceneGave) return DropsHeard(h.target, h.attack);
+    if (h.target == kTowardLeon) return HearTowardLeon(h.damage);
+    if (h.target == kBossParts) {
+        Parts p {};
+        std::memcpy(&p, h.attack, sizeof(p));
+        return g_parts.Push(p, g_now + FoeBuffer::kDelayMs);
+    }
     if ((h.target == kHealGift || h.target == kMpGift) && h.from) return TakeForMate(h);
     if (h.target == kHealGift) return GiveHp(h.damage);
     if (h.target == kMpGift) return GiveMp(h.damage);
@@ -466,7 +554,7 @@ void Take(const Hit& h) {
     if (!g_run.Runs() || i < 0 || !IsFoe(Actor(i)) || SlotOf(i).gen != h.gen) return;
     SlotOf(i).hitType = h.type;
     Land(h, Actor(i), PartnerActor());
-    if (g_log) Log("fight: they hit %X/%u for %d", h.target, h.gen, h.damage);
+    if (g_log) Log("fight: they hit %X/%u for %d (part %d)", h.target, h.gen, h.damage, h.part);
 }
 
 void SendFoes(const Pose& mine) {
@@ -582,29 +670,26 @@ void ScaleHp() {
         const std::uintptr_t a = Actor(i);
         if (!IsFoe(a)) continue;
         Slot& s = SlotOf(i);
-        if (s.scaled || s.steps < 1) continue;
-        s.scaled = true;
-        const std::uintptr_t n = Numbers(a);
-        if (!n || s.copy) continue;
-        const int hp = Read<std::int32_t>(n + kNumHp), max = Read<std::int32_t>(n + kNumMaxHp);
-        if (g_log) Log("fight: %X/%u is somebody %d, HP %d/%d x%d", s.id, s.gen, WhoIs(a), hp, max, EnemyHp());
-        if (EnemyHp() > 1) SetHp(a, hp * EnemyHp(), max * EnemyHp());
+        if (!s.scaled && s.steps >= 1) ScaleHp(a, s);
     }
 }
 
 // For tests only: KH1COOP_TEST_HITS names a file with an enemy's id (hex) and damage; while it is there, the game that runs him hits him.
+// Id 0 is this game's own player, hit to death in every frame.
 char g_testFile[MAX_PATH] = {};
 void TestHits() {
     static std::uint32_t last = 0;
-    if (!g_testFile[0] || !g_run.Runs() || g_now - last < 300) return;
-    last = g_now;
+    static bool us = false;
+    if (!g_testFile[0] || (!us && g_now - last < 300)) return;
+    last = g_now, us = false;
     FILE* f = nullptr;
     if (fopen_s(&f, g_testFile, "r") || !f) return;
     unsigned id = 0;
     int damage = 0;
     const bool good = fscanf_s(f, "%x %d", &id, &damage) == 2;
     std::fclose(f);
-    const int i = good ? Find(id) : -1;
+    if (good && !id && Sora()) return us = true, FightLastHit(Sora());
+    const int i = good && g_run.Runs() ? Find(id) : -1;
     if (i < 0 || !IsFoe(Actor(i)) || Status(Actor(i)) & kBeatenBit) return;
     Hit h {};
     h.damage = damage, h.type = 0x43, h.way[2] = 1;
@@ -735,11 +820,13 @@ void FightFrame(const Pose& mine, std::uint32_t nowMs) {
     g_now = nowMs;
     const Pose* peer = LinkNewest();
     // In the Game Over menu the room is still loaded, but nobody plays it.
-    const auto placeOf = [](const Pose& p) { return p.flags & kInRoom && (p.hp || p.field) ? p.world << 8 | p.room : -1; };
+    // With the room's version: the square before Leon and with him are two places. One took him away as an enemy the other
+    // didn't have, and his scene waited for him for ever (2027-01-01).
+    const auto placeOf = [](const Pose& p) { return p.flags & kInRoom && (p.hp || p.field) ? p.set << 16 | p.world << 8 | p.room : -1; };
     // In the Dive to the Heart too: its lessons are shared (kh1_story.cpp). Each with their own, two Darksides fell one after the other (2027-01-01).
     const int place = placeOf(mine), theirs = peer && !OwnDive(peer->world, peer->room) ? placeOf(*peer) : -1;
     if (peer && !LinkHost()) g_times = std::clamp<int>(peer->enemyHp, 1, 3);
-    if (place != g_place) g_place = place, g_roomSince = nowMs, g_foes.Clear(), g_done.clear(), g_asked.clear(), g_lastWords.clear(), g_words.Clear();
+    if (place != g_place) g_place = place, g_roomSince = nowMs, g_foes.Clear(), g_done.clear(), g_asked.clear(), g_lastWords.clear(), g_words.Clear(), g_parts.Clear();
     const bool ran = g_run.Runs(), followed = g_run.Follows();
     g_run.Frame(LinkHost(), place, theirs, peer && peer->flags & kRuns);
     if (place >= 0 && (ran != g_run.Runs() || followed != g_run.Follows())) {
@@ -802,8 +889,10 @@ void FightFrame(const Pose& mine, std::uint32_t nowMs) {
         Log("fight: the room hears %d, %d from the other game", w.a, w.b);
         g_tell(w.a, w.b);
     }
+    TellFresh();
     if (!peer) return g_told.clear(), g_hits->Forget();
-    if (g_run.Runs() && g_run.Together()) SendFoes(mine);
+    if (g_run.Runs() && g_run.Together()) SendFoes(mine), TellParts();
+    TellTowardLeon(mine, theirs != place);
     if (g_run.Follows()) FollowRoom();
     SlowDown();
     HitPacket p {};
@@ -820,7 +909,7 @@ bool FightHeard(const void* data, int len) {
         if (len < kFoeHead || len > static_cast<int>(sizeof(p))) return true;
         std::memcpy(&p, data, len);
         if (p.version != kVersion || p.count > kFoesInPacket || len != kFoeHead + p.count * static_cast<int>(sizeof(Foe))) return true;
-        if (g_on && g_run.Follows() && (p.world << 8 | p.room) == g_place) g_foes.Push(p, GetTickCount());
+        if (g_on && g_run.Follows() && (p.world << 8 | p.room) == (g_place & 0xFFFF)) g_foes.Push(p, GetTickCount());
         return true;
     }
     if (magic != kHitMagic) return false;

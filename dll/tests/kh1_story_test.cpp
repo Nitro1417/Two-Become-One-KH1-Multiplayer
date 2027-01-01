@@ -7,6 +7,7 @@
 
 #include "../src/kh1/kh1_copy.hpp"
 #include "../src/kh1/kh1_gummi.hpp"
+#include "../src/kh1/kh1_scenes.hpp"
 #include "../src/kh1/kh1_story.hpp"
 #include "../src/kh1/kh1_tag.hpp"
 #include "../src/kh1/kh1_twin.hpp"
@@ -174,7 +175,7 @@ void Story() {
     std::uint32_t answered = 0, seenAnswered = 0;
     for (int round = 0; round < 4000; ++round) {
         if (round < 2000) {
-            const int at = std::rand() % kStoryBytes, who = at % 3;
+            const int at = std::rand() % kStoryHosts, who = at % 3;
             const std::uint8_t v = static_cast<std::uint8_t>(want[at] < 255 ? want[at] + 1 : 255);
             want[at] = v;
             if (who != 1) host[at] = v;
@@ -189,7 +190,7 @@ void Story() {
         if (std::rand() % 2 == 0) f.Take(mine.get(), seen.get(), seenAnswered);
     }
     int off = 0;
-    for (int i = 0; i < kStoryBytes; ++i) off += host[i] != want[i] || mine[i] != want[i];
+    for (int i = 0; i < kStoryBytes; ++i) off += !OwnCount(i) && (host[i] != want[i] || mine[i] != want[i]);
     Check(off == 0, "both play on apart, packets get lost: one story in the end");
 
     std::uint8_t* h = host.get();
@@ -205,6 +206,16 @@ void Story() {
 
 // Whoever is at a scene first waits for the other; the two then go on within a frame of each other.
 void AtTheStart() {
+    // Scenes that move the story, out of the game's files; not the shop's (50), not the Dive, no scene twice.
+    Check(game::MovesStory(3, 10, 2, 3) && game::MovesStory(3, 0, 2, 1) && !game::MovesStory(3, 10, 2, 50) && !game::MovesStory(3, 10, 2, 0), "story scenes of Traverse Town");
+    Check(game::SmallTalk(3, 10, 2, 2) && !game::SmallTalk(3, 10, 2, 3), "small talk in the shop");
+    SceneGate shop;
+    Check(shop.Holds(3, true, true, true, false, 1000, true) && shop.Holds(3, true, true, true, false, 60000, true), "they are in a menu: it waits");
+    Check(shop.Holds(3, true, true, true, false, 60500) && !shop.Holds(3, true, true, true, false, 71000), "out of it they have their ten seconds");
+    int twice = 0;
+    for (const auto& x : game::kStoryScenes)
+        for (const auto& y : game::kStoryScenes) twice += &x < &y && x.world == y.world && x.room == y.room && x.set == y.set && x.scene == y.scene;
+    Check(!twice && !game::MovesStory(0, 1, 2, 1), "no story scene twice, none in the Dive");
     SceneGate a, b;
     Check(!a.Holds(0, false, true, false, false, 0) && !a.Holds(3, false, true, false, false, 16) && !a.Came(), "not yet a scene to skip: nothing waits");
     Check(a.Holds(3, true, true, false, false, 32) && a.Waits() && a.Came(), "the first one waits");
@@ -238,6 +249,15 @@ void AtTheStart() {
 void BeforeAScene() {
     static std::uint8_t host[kStoryBytes], mine[kStoryBytes];
     std::memset(host, 0, kStoryBytes), std::memset(mine, 0, kStoryBytes);
+    {   // both name the raft
+        StoryFriend raft;
+        raft.Begin(mine);
+        host[kStoryHosts] = 5, mine[kStoryHosts] = 7, mine[kStoryHosts + 1] = 8;
+        const bool quiet = raft.Edits(mine).empty();
+        raft.Take(mine, host, 0);
+        Check(quiet && mine[kStoryHosts] == 5 && !mine[kStoryHosts + 1] && !TakeEdit(host, {kStoryHosts, 5, 7}), "the host's name for the raft is it");
+        host[kStoryHosts] = mine[kStoryHosts] = 0;
+    }
     StoryCalm c;
     Check(c.Frame(host, true, false, 50) == host && !c.Calm(), "met in the middle of a scene: no story from before it");
     c.Frame(host, false, false, 100);
@@ -384,7 +404,21 @@ void Gummi() {
     Check(!in->Get(bad.sum), "a part that doesn't add up makes no ship");
 }
 
+void OwnCounts() {
+    static std::uint8_t mine[kStoryBytes], host[kStoryBytes];
+    auto f = std::make_unique<StoryFriend>();
+    f->Begin(mine);
+    host[0x10B] = 1, host[0x10C] = 2;
+    Check(f->Take(mine, host, 0) == 2 && mine[0x10B] == 1 && mine[0x10C] == 2, "who joins later starts with what the host has beaten on the way to Leon");
+    mine[0x10B] = 2, mine[0x10C] = 1, host[0x10B] = 3, host[0x10C] = 4, host[0x904] = 10;
+    Check(f->Edits(mine).empty(), "enemies beaten on the way to Leon aren't given as a change of the story");
+    Check(f->Take(mine, host, 0) == 1 && mine[0x10B] == 2 && mine[0x10C] == 1 && mine[0x904] == 10, "... nor taken from the host, the rest of it is");
+    mine[0x109] = 1;
+    Check(f->Edits(mine).size() == 1 && f->Edits(mine)[0].at == 0x109, "a room seen on the way is given");
+}
+
 int main() {
+    OwnCounts();
     AtTheStart();
     Gummi();
     Voice();

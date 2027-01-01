@@ -49,7 +49,18 @@ struct Given {             // by a room's script: a scene, a talk, a boss's rewa
     std::uint16_t what;     // the item, the reward's number
     std::int16_t count;     // less than 0: handed over
     std::uint8_t again = 0; // the sender has had it before, and a Continue took it back
-    bool operator==(const Given& o) const { return place == o.place && kind == o.kind && what == o.what && count == o.count; }
+    std::uint8_t set = 0;   // the room's version
+    std::uint32_t at = 0;   // which instruction of its script gives it, 0 = not known
+    std::uint32_t of = 0;   // whose script: a thing's or somebody's id, 0 = the room's
+    std::int16_t x = 0, z = 0;  // where that thing lies, 0 0 = not known
+    bool operator==(const Given& o) const { return place == o.place && kind == o.kind && what == o.what && count == o.count && !Another(o); }
+    // The island's two logs are the same item, and each lies there once: one for each player in the same minute is two logs. Another
+    // version of the room has the same gift at another place of the script, so there nobody can tell.
+    // What falls from a palm is the same thing in both games, and yet each player's own: those lie apart.
+    bool Another(const Given& o) const {
+        return at && o.at && (at != o.at || of != o.of || ((x || z) && (o.x || o.z) && Apart(x - o.x, z - o.z))) && place == o.place && set == o.set;
+    }
+    static bool Apart(float dx, float dz) { return dx * dx + dz * dz > 150.0f * 150.0f; }
 };
 #pragma pack(pop)
 enum Leaves : std::uint8_t {  // how the other game's copy goes
@@ -57,6 +68,7 @@ enum Leaves : std::uint8_t {  // how the other game's copy goes
     kFades, kIsTaken,          // things that hand over their item themselves, when hit or when Sora comes near
     kOfScript,                 // none: a room's script put it out, Broken::thing is its instruction
     kEmpty,                    // a thing with nothing in it, like the arena's barrels: it only goes
+    kPicked,                   // the room's script gave its item (Given) and took it away
 };
 constexpr std::uint8_t kFromRow = 3;
 enum ChestKind : std::uint8_t { kChestItem = 0, kChestGummi = 1, kChestMunny = 3, kChestScene = 5, kChestReward = 7 };  // kChestScene: nothing in it, the room's script goes on
@@ -81,7 +93,7 @@ inline bool Valid(const ChestOpened& c) {
     return (c.kind == kChestMunny && c.what <= 10000) || (c.kind == kChestReward && c.what < 0x400);
 }
 
-inline bool Valid(const Broken& b) { return Valid(b.drop) && b.drop.mode == kFromRow && b.thing && b.how <= kEmpty; }
+inline bool Valid(const Broken& b) { return Valid(b.drop) && b.drop.mode == kFromRow && b.thing && b.how <= kPicked; }
 inline bool Valid(const Given& g) {
     if (!g.count) return false;
     if (g.kind == kChestItem) return g.what && g.what <= kLastItem && g.count >= -99 && g.count <= 99;
@@ -201,7 +213,7 @@ private:
     }
     static bool Same(List& l, const Given& g, std::uint32_t now, std::uint32_t within, bool out = true) {  // in any room of that world
         for (std::size_t i = 0; i < l.size(); ++i)
-            if (const Given& o = l[i].gift; o.kind == g.kind && o.what == g.what && (o.count < 0) == (g.count < 0) && (!g.place || o.place >> 8 == g.place >> 8) && now - l[i].at <= within) {
+            if (const Given& o = l[i].gift; o.kind == g.kind && o.what == g.what && (o.count < 0) == (g.count < 0) && !o.Another(g) && (!g.place || o.place >> 8 == g.place >> 8) && now - l[i].at <= within) {
                 if (out) l.erase(l.begin() + i);
                 return true;
             }

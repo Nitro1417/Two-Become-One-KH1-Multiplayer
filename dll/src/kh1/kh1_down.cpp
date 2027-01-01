@@ -71,9 +71,9 @@ void GoDown(std::uintptr_t actor) {
         std::snprintf(line, sizeof(line), "%s %s", std::strlen(PeerName()) <= 10 ? PeerName() : "Your partner", does);
         return line;
     };
-    !g_together ? Notice("Knocked out", "You get up again in a while", they("is still up"))
-    : FightBoss() ? Notice("Knocked out", "In a boss fight only", they("can heal you"))
-                  : Notice("Knocked out", they("can heal you"), "or wait to get up");
+    !g_together ? Notice(kKnockedOutTitle, "You get up again in a while", they("is still up"))
+    : FightBoss() ? Notice(kKnockedOutTitle, "In a boss fight only", they("can heal you"))
+                  : Notice(kKnockedOutTitle, they("can heal you"), "or wait to get up");
 }
 
 // A boss's script can call a Game Over by itself, whatever HP he has: the Phantom's count, once Donald and Goofy are gone and it has
@@ -89,7 +89,18 @@ void __fastcall HookFoeOver(const std::uint32_t* kind) {
     if (!g_down) GoDown(sora);
 }
 
+// Until he lies there (kKnockedOut) the game takes hits on him, and with no HP left the next one is his death: a Game Over for
+// one, or the boss of the Dive lost for both, with the other player still up (2027-01-01, two Shadows at once).
+bool Falls(std::uintptr_t sora) { return g_down && !g_over && Hp() <= 0 && !(Ailments(sora) & kKnockedOut); }
+
 std::uint64_t __fastcall HookHits(std::uintptr_t actor, std::uintptr_t way) {
+    if (actor == Sora() && Falls(actor)) {
+        const std::uint32_t had = Read<std::uint32_t>(actor) & kNoHits;
+        Write<std::uint32_t>(actor, Read<std::uint32_t>(actor) | kNoHits);
+        const std::uint64_t none = g_hitsOf(actor, way);
+        Write<std::uint32_t>(actor, (Read<std::uint32_t>(actor) & ~kNoHits) | had);
+        return none;
+    }
     if (actor != Sora() || g_down || g_over || !g_otherUp || Read<std::uint32_t>(Exe() + kNeverDies)) return g_hitsOf(actor, way);
     g_watching = true, g_fell = false;
     Write<std::uint32_t>(Exe() + kNeverDies, 1);
