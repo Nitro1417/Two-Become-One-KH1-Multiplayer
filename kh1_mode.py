@@ -39,16 +39,20 @@ def dll_folder(openkh):
     return os.path.join(openkh, "mod", "kh1", "dll")
 
 
-def downloads():
+def downloads(guid="374DE290-123F-4565-9164-39C4925E467B", name="Downloads"):
     """The player's Downloads folder, wherever they have it."""
     path = ctypes.c_wchar_p()
-    folder = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID("374DE290-123F-4565-9164-39C4925E467B").bytes_le)
+    folder = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID(guid).bytes_le)
     try:
         if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(folder), 0, None, ctypes.byref(path)) == 0:
             return path.value
     finally:
         ctypes.windll.ole32.CoTaskMemFree(path)
-    return os.path.join(os.path.expanduser("~"), "Downloads")
+    return os.path.join(os.path.expanduser("~"), name)
+
+
+def desktop():
+    return downloads("B4BFCC3A-DB2C-424C-B029-7FE99A87C641", "Desktop")
 
 
 def has_kairi_face(openkh):
@@ -79,7 +83,7 @@ def take_kairi_face(openkh, folders=None):
     if has_kairi_face(openkh):
         return False
     os.makedirs(os.path.dirname(target), exist_ok=True)
-    for folder in folders or (downloads(), HERE):
+    for folder in folders or (downloads(), desktop(), HERE):
         try:
             names = [n for n in os.listdir(folder) if "kairi" in n.lower() and n.lower().endswith((".zip", ".kh1pcpatch"))]
         except OSError:
@@ -229,7 +233,8 @@ def get_mods(openkh, game_dir, camera=True):
 
 def has_mod(key, openkh, game_dir):
     if key == "critical":
-        return all(os.path.exists(os.path.join(dll_folder(openkh), f)) for f in REFORM_NEEDS)
+        return any(all(os.path.exists(os.path.join(folder, f)) for f in REFORM_NEEDS)   # (the game's folder: put there by hand)
+                   for folder in (dll_folder(openkh), game_dir))
     if os.path.exists(os.path.join(openkh, "mod", "kh1", "remastered", HD_MARK)):
         return True
     for lang in ("en", "dt", "fr", "gr", "it", "jp", "mx", "sp"):   # patched into the game's own files
@@ -278,11 +283,16 @@ def _take_critical(source, openkh, game_dir, progress):
 def _take_hd(source, openkh, game_dir, progress):
     """The patch's pictures as loose files: Panacea hands them to the game, whose own files stay as they are."""
     root = os.path.join(openkh, "mod", "kh1", "remastered")
+    if os.path.isdir(source):   # unpacked by the player
+        source = next((os.path.join(top, f) for top, _, files in os.walk(source) for f in files if f.lower().endswith(".kh1pcpatch")), None)
+        if not source:
+            return False
+    bare = source.lower().endswith(".kh1pcpatch")
     with zipfile.ZipFile(source) as z:
         patches = [e for e in z.infolist() if e.filename.lower().endswith(".kh1pcpatch")]
-        if not patches:
+        if not patches and not bare:
             return False
-        with z.open(patches[0]) as inner, zipfile.ZipFile(inner) as patch:
+        with open(source, "rb") if bare else z.open(patches[0]) as inner, zipfile.ZipFile(inner) as patch:
             files = []
             for e in patch.infolist():
                 parts = e.filename.replace("\\", "/").split("/")
@@ -310,17 +320,17 @@ def _take_hd(source, openkh, game_dir, progress):
     return True
 
 
-_TAKE = {"critical": (("reformdifficulty",), _take_critical), "hd": (("hd textures 3", "texture_hd_kh1", "hd_textures"), _take_hd)}
+_TAKE = {"critical": (("reform", "re-form", "re_form"), _take_critical), "hd": (("hd textures", "hd_textures", "hd-textures", "texture_hd", ".kh1pcpatch"), _take_hd)}
 _not_it = {}   # downloads that turned out to be something else, as they were
 
 
 def take_mod(key, openkh, game_dir, folders=None, progress=lambda f: None):
     """Puts one of NEXUS in, out of the player's own download. True if it is in now, False if there is no download yet."""
     words, take = _TAKE[key]
-    for folder in folders or (downloads(), HERE):
+    for folder in folders or (downloads(), desktop(), HERE):
         try:
             names = [n for n in os.listdir(folder) if any(w in n.lower() for w in words)
-                     and (n.lower().endswith((".zip", ".rar", ".7z")) or key == "critical" and os.path.isdir(os.path.join(folder, n)))]
+                     and (n.lower().endswith((".zip", ".rar", ".7z", ".kh1pcpatch")) or os.path.isdir(os.path.join(folder, n)))]
         except OSError:
             continue
         for name in sorted(names, key=lambda n: -os.path.getmtime(os.path.join(folder, n))):
@@ -336,6 +346,20 @@ def take_mod(key, openkh, game_dir, folders=None, progress=lambda f: None):
                 pass   # half downloaded, or another kind of file
             _not_it[path] = now
     return False
+
+
+def take_file(path, openkh, game_dir, progress=lambda f: None):
+    """A download the player picked themselves, whatever its name: the key of the mod it was, None if it is none of NEXUS."""
+    for key, (_, take) in _TAKE.items():
+        try:
+            if take(path, openkh, game_dir, progress):
+                return key
+        except (zipfile.BadZipFile, EOFError, NotImplementedError, zipfile.zlib.error):
+            pass
+        except RuntimeError:
+            if key != "critical":   # (that one: not an archive at all. The other: no space on the disk)
+                raise
+    return None
 
 
 def install(openkh):
