@@ -59,7 +59,7 @@ enum Leaves : std::uint8_t {  // how the other game's copy goes
     kEmpty,                    // a thing with nothing in it, like the arena's barrels: it only goes
 };
 constexpr std::uint8_t kFromRow = 3;
-enum ChestKind : std::uint8_t { kChestItem = 0, kChestGummi = 1, kChestMunny = 3, kChestReward = 7 };
+enum ChestKind : std::uint8_t { kChestItem = 0, kChestGummi = 1, kChestMunny = 3, kChestScene = 5, kChestReward = 7 };  // kChestScene: nothing in it, the room's script goes on
 
 inline bool Valid(const Drop& d) {
     for (float v : d.at)
@@ -77,6 +77,7 @@ inline bool Valid(const TakenList& l) {
 inline bool Valid(const ChestOpened& c) {
     if (c.chest >= 0x200) return false;
     if (c.kind == kChestItem || c.kind == kChestGummi) return c.what && c.what <= kLastItem;
+    if (c.kind == kChestScene) return true;
     return (c.kind == kChestMunny && c.what <= 10000) || (c.kind == kChestReward && c.what < 0x400);
 }
 

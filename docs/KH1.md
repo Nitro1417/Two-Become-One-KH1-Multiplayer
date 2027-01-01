@@ -225,9 +225,18 @@ both know; Load is the host's, and once the host has loaded a save the friend's 
   room, with the story put back to just before the scene. The other player reads "<name> waits to start an event" for as long as it lasts (`WaitedFor`). Not in the Dive, not for a match; on alone if the other one is gone, or is there for 10 s without it.
 - **Skipping:** the host only. PAUSE's choice sets exe+0x232DF89, taken by the scripts' step (exe+0x1A2320); the friend's
   game sets it when the host's did. Together, the friend's PAUSE has no Skip Scene; alone it does.
-- **The Dive to the Heart** is each player's own (weapon, questions: how Sora grows), except the opening movie, which the host skips for both. Each of its platforms opens for both
-  at once (`DiveFrame`), and so does the island after it: who is through first waits on the black screen, five minutes at most.
-- In it each player also fights their own enemies and keeps what they find (shared, both games' came to both: first playtest on two PCs 2026-12-31), F6 doesn't
+- **The Dive to the Heart** is played together since 2027-01-01, scenes, lessons, Shadows and Darkside (two of him fell one after
+  the other before). Each player's own, as the KH2 mod has it with the Dream Weapons: which weapon to take and give up (0/0, scenes
+  4 and 5: `OwnPick`) and the three questions (room 0/5: `OwnDive`). Who has chosen first waits at scene 6, where the platform breaks, as
+  long as the other takes (`AfterPick`); after the questions, on the black screen before 0/4. Each platform opens for both at once
+  (`DiveFrame`), and so does the island after it, with no limit: they may be choosing. Silence (2 s) ends it. Nobody has anything to heal with, so one gets up by oneself
+  even in the boss fight.
+- **Locked commands:** `kCharacters` +0x874 (script commands 0x1E2 to 0x1E4; 8 magic, 0x10 items, 0x20 talk and examine: no prompt at all).
+  Room 0 locks all three, room 2 opens talk when one walks up to the door oneself and items when one picks something up. `Unlock`
+  does it for whoever was brought along. The green prompt (Y): exe+0x528914 is 4 before somebody to talk to, bit 3 of exe+0x528904 is clear before a thing.
+- **Held after a scene:** actor +0x444 (bits 0 and 1) keeps the player still. A scene may leave it set for whatever started it, a chest's
+  script say, to clear. Whoever was only brought along has no such script: `LetGo` clears it, a quarter of a second after the scene.
+- What is found in it is for both, but for the weapon (`OwnFinds`). F6 doesn't
   work, and Riku or Kairi takes Sora's place in the scenes too: the lessons in fighting are one long scene. The close-ups (the sword, shield and staff taken)
   have a Sora of their own, actor 0x20003 with 408 joints for his face: `SceneOf` gives the twin of each playable joint there.
 - **One story:** 0xF6C bytes: script variables (exe+0x2DE9F60, 0xA80; 0x900 on is how far each world is), what stands where,
@@ -441,7 +450,7 @@ the commands are the 764 pointers at exe+0x4FA870. Searched in all 236 rooms: fo
 `SceneGifts` (kh1_drops.hpp): in a scene together both games run the script and give their own. What only one was there for goes
 to the other too, once they walk around freely (3 s later if they are in that very room: their own script may still give it).
 Doing the very same thing again before the story has come over gives nothing more. What a script takes goes from both, as the
-story it moves on is both's. The Dive to the Heart is left out.
+story it moves on is both's. The Dive's choices are left out (`OwnFinds`).
 
 - To look at in the game: a boss's reward with both there and with one elsewhere, a key item from a talk with both in the room,
   handing one over, the found line for it.
@@ -529,6 +538,10 @@ Each has a setting in `kh1coop.ini`; 0 turns it off.
 - **Shouts** (`kh1_voice.cpp`, `kh1_voice.hpp`; `BATTLE_VOICE`): the game asks exe+0x290080 for a line by number, only for our own Sora. The number goes with
   the pose and is said for the other player here. Riku has 20 lines in `xa_ex_1560.mdls` (0-10 attacks, 11-14 hurt, 15-19 talk). Kairi has none anywhere.
   Both directions asked for and said in the game 2026-12-31 (by the log: nobody has listened yet).
+  Music (exe+0x178580; `SongFrame` logs each change as "music: ..."): a room has a song for peace (slot 0) and one for fights
+  (slot 1); the fight's comes on within 1200 of a live enemy. A scene can bring others: the Dive's boss room has music132 and, for
+  the Shadows, the empty music137 (silent in the game itself); 132 goes on through the boss. Riku's shouts are filed under slot 0
+  as well, and clearing that slot for a scene's song then ended the song: `HookClear` takes them out first (2027-01-01).
   In the Dive to the Heart the game itself has no battle voices loaded (every entry of exe+0x2D37270 is -1): nobody shouts there.
 - **Sound** (`kh1_sound.cpp`; `SOUND_GUARD`): KH2's sound_guard; KH1 has the same engine (pointer at exe+0x2F11930).
 

@@ -71,7 +71,8 @@ class SceneGate {
 public:
     static constexpr std::uint32_t kAloneMs = 10000;  // in the same room and still not in it: their game doesn't have this one
     // there: the other player is in the game somewhere; together: in this room; theyCame: to the start of a scene of it.
-    bool Holds(int scene, bool story, bool there, bool together, bool theyCame, std::uint32_t nowMs) {
+    // patient: they will come to it, however long they take (they are still choosing).
+    bool Holds(int scene, bool story, bool there, bool together, bool theyCame, std::uint32_t nowMs, bool patient = false) {
         if (!scene) return came_ = open_ = left_ = met_ = false;
         if (!came_ && !story) return false;
         if (!came_) came_ = true, since_ = nowMs;
@@ -79,7 +80,7 @@ public:
         if (open_) return false;
         if (together && !met_) metAt_ = nowMs;
         met_ = together;
-        why_ = !there ? "nobody to wait for" : together && theyCame ? "both are here" : together && nowMs - metAt_ >= kAloneMs ? "they don't get it" : nullptr;
+        why_ = !there ? "nobody to wait for" : together && theyCame ? "both are here" : together && !patient && nowMs - metAt_ >= kAloneMs ? "they don't get it" : nullptr;
         return !(open_ = why_ != nullptr);
     }
     void GoOn() { open_ = true, why_ = "our player goes on alone"; }

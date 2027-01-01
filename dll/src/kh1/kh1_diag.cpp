@@ -113,6 +113,30 @@ bool F3Pressed() {
     return pressed;
 }
 
+// A player heard no music at the first boss (2026-12-31), and nothing in the log could say why.
+void SongFrame(std::uint32_t nowMs) {
+    using namespace game;
+    static std::uint32_t since = 0;
+    static int was = -1, next = -1;
+    static std::int32_t wasSongs[2] {};
+    if (nowMs - since < 1000 || Read<std::uint32_t>(Exe() + kLoading)) return;
+    since = nowMs;
+    int plays = 0, n = 0;
+    for (auto at = Read<std::uintptr_t>(Exe() + kPlaying); at && n < 256; at = Read<std::uintptr_t>(at + 8), ++n) {
+        const auto slot = Read<std::int32_t>(at + 0x30);
+        if ((slot == 0 || slot == 1) && !Read<std::int32_t>(at + 0x3C)) plays |= 1 << slot;
+    }
+    const auto flags = Read<std::uint32_t>(Exe() + kStateFlags);
+    const std::int32_t songs[2] {Read<std::int32_t>(Exe() + kSongs), Read<std::int32_t>(Exe() + kSongs + 4)};
+    const int state = plays | (flags & kFightSong ? 4 : 0) | (flags & kNoFightSong ? 8 : 0) | (Read<std::uint32_t>(Exe() + kSongsHeld) ? 16 : 0);
+    const bool settled = state == next;  // two looks the same: not in the middle of a change
+    next = state;
+    if (!settled || (state == was && songs[0] == wasSongs[0] && songs[1] == wasSongs[1])) return;
+    was = state, wasSongs[0] = songs[0], wasSongs[1] = songs[1];
+    Log("music: %s (songs %d and %d%s%s%s)", plays == 3 ? "both play" : plays == 2 ? "the fight's plays" : plays ? "the room's plays" : "NONE plays",
+        songs[0], songs[1], state & 4 ? ", a fight" : "", state & 8 ? ", fight's kept off" : "", state & 16 ? ", both held" : "");
+}
+
 }  // namespace
 
 void DiagInit() {
@@ -123,6 +147,7 @@ void DiagInit() {
 void DiagFrame(const Pose& mine, std::uint32_t nowMs) {
     static std::uint32_t since = 0, frames = 0;
     ++frames;
+    SongFrame(nowMs);
     if (F3Pressed()) {
         Show(!g_shown);
         Log("panel: %s (F3)", g_shown ? "shown" : "hidden");

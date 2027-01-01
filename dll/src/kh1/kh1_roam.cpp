@@ -333,9 +333,10 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
         }
         // The Dive's platforms open for both at once: who has chosen first stands before a black screen.
         const bool atPlatform = peer->flags & kLoadDone && mine.world == kDive && mine.flags & kInRoom && !here;
+        const bool chosen = atScene && here && AfterPick(peer->world, peer->room, peer->event);
         static WaitedFor waited;
         if (waited.Frame(atScene || atPlatform, mine.field && !Now(kMenuOpen), nowMs)) {
-            if (atPlatform) Notice(name, "is waiting for you", peer->world == kDive ? "choose and go on" : nullptr, nowMs + kWaitedMs);
+            if (atPlatform || chosen) Notice(name, "is waiting for you", peer->world == kDive ? "choose and go on" : nullptr, nowMs + kWaitedMs);
             else Notice(name, "waits to start an event", here ? nullptr : "press F6 to join", nowMs + kWaitedMs);
         }
         static WentDown down;

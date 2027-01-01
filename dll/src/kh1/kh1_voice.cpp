@@ -93,12 +93,25 @@ void* __fastcall HookSay(std::uintptr_t actor, int line) {
     return nullptr;  // as when nobody speaks
 }
 
+// A character's line is filed under slot 0, which is the room's song's too. A scene that brings a song clears the slot first: it
+// spares the song that is to go on, but for any other file there it stops what plays in the slot, and that was the song. So the
+// Dive's boss had no music once Riku had shouted. Out of the slot first, as the game leaves them itself.
+using ClearFn = std::int64_t(__fastcall*)(std::int32_t);
+ClearFn g_clear = nullptr;
+std::int64_t __fastcall HookClear(std::int32_t slot) {
+    int n = 0;
+    for (auto at = Read<std::uintptr_t>(Exe() + kSoundFiles); at && n < 4096; at = Read<std::uintptr_t>(at + 8), ++n)
+        if (Read<std::int32_t>(at + 0x10) == slot && !std::memcmp(reinterpret_cast<const char*>(at + 0x30), "rk", 2)) Write<std::int32_t>(at + 0x10, kNoSlot);
+    return g_clear(slot);
+}
+
 }  // namespace
 
 void VoiceInit() {
     char v[8] = {};
     g_own = !(Setting("BATTLE_VOICE", v, sizeof(v)) && v[0] == '0');
     g_on = Hook(kSay, reinterpret_cast<void*>(&HookSay), reinterpret_cast<void**>(&g_say));
+    if (g_on && !Hook(kClearSlot, reinterpret_cast<void*>(&HookClear), reinterpret_cast<void**>(&g_clear))) Log("voice: a shout of Riku's may end a song");
     if (!g_on) Log("voice: OFF: you don't hear the other player in a fight");
 }
 

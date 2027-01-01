@@ -151,7 +151,7 @@ int EnemyHp();                              // 1 to 3 times: the host's choice
 void SetEnemyHp(int times);
 int FightGroup();     // of the room's groups of enemies the one the other player fights, 0 = none; -1 = others are still here
 bool FightFollows();  // the other player's game runs the enemies here
-bool FightBoss();                           // a boss fight in our room
+bool FightBoss();                           // a boss fight in our room: knocked out, one has to be healed
 void FightHeal(int hp);                    // the other player gets HP from us
 void FightMp(int mp);                      // or MP
 bool FightHeard(const void* data, int len);  // a packet that is no Pose; false = not ours
@@ -262,6 +262,7 @@ void StoryFrame(const Pose& mine, std::uint32_t nowMs);
 void StoryHeard(const void* data, int len);  // a packet that is no Pose
 std::uint32_t SceneHeldMs();                 // how long we have waited at a scene's end for the other player, 0 = we don't
 std::uint32_t SpotHeldMs();                  // ... at a scene's start (SceneGate)
+bool SpotAfterPick();                        // ... the other player is still choosing their weapons: nobody goes on alone
 void SpotLeave();                            // our player doesn't want to wait: back to the last room, or on alone if there is none
 bool RoamCanGoBack();
 bool RoamGoBack();                           // to the room we were in before this one

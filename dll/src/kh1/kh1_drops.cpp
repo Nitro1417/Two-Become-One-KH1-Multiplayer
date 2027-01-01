@@ -84,12 +84,13 @@ std::uintptr_t Sora() {
 }
 std::uintptr_t Orb(int i) { return Exe() + kOrbs + static_cast<std::uintptr_t>(i) * kOrbSize; }
 std::uintptr_t Box(int i) { return Exe() + kItemBoxes + static_cast<std::uintptr_t>(i) * kItemBoxSize; }
+bool FindsAreOwn() { return OwnFinds(Read<std::uint32_t>(Exe() + kWorld), Read<std::uint32_t>(Exe() + kRoom)); }
 int PlaceNow() { return static_cast<int>(Read<std::uint32_t>(Exe() + kWorld) << 8 | Read<std::uint32_t>(Exe() + kRoom)); }
 
 template <typename T>
 void Tell(std::uint32_t kind, const T& what) {
     static_assert(sizeof(T) <= sizeof(Hit::attack));
-    if (Read<std::uint32_t>(Exe() + kWorld) == kDive) return;  // the other player finds the same there themselves
+    if (FindsAreOwn()) return;  // the other player finds the same there themselves
     FightTell(kind, &what, sizeof(what));
 }
 
@@ -220,7 +221,7 @@ void WeTook(const Taken& t);
 // A room's script puts something out. In both games at once it is one drop, by whoever was first; otherwise the other game
 // gets it too.
 std::uint64_t __fastcall HookScriptDrop(std::uintptr_t thread, std::uintptr_t x) {
-    if (!g_on || !FightTogether() || Read<std::uint32_t>(Exe() + kWorld) == kDive) return g_scriptDrop(thread, x);
+    if (!g_on || !FightTogether() || FindsAreOwn()) return g_scriptDrop(thread, x);
     Broken b {};
     b.thing = Read<std::uint32_t>(thread + kThreadAt) | 0x80000000, b.how = kOfScript;
     const bool first = g_scripts.Ours(b.thing);
@@ -306,7 +307,7 @@ void WeTook(const Taken& t) {
     if (!g_on || !Valid(t) || !LinkNewest() || !g_books.Take(t)) return;
     if (g_took.count == 31) TellTaken();
     g_took.taken[g_took.count++] = t;
-    if (t.item && Read<std::uint32_t>(Exe() + kWorld) != kDive) Log("drops: we took item 0x%X (drop %X): one for the other player too", t.item, t.id);
+    if (t.item && !FindsAreOwn()) Log("drops: we took item 0x%X (drop %X): one for the other player too", t.item, t.id);
 }
 
 std::uintptr_t __fastcall HookTakeOrb(std::uintptr_t orb, std::uintptr_t shown) {
@@ -348,6 +349,8 @@ void __fastcall HookOpenChest(std::uintptr_t sora, std::uintptr_t chest) {
     const ChestOpened c {static_cast<std::uint16_t>(number), static_cast<std::uint8_t>(Read<std::uint32_t>(Exe() + kChestKind)),
                          static_cast<std::uint16_t>(Read<std::uint32_t>(Exe() + kChestWhat))};
     if (!Valid(c)) return Log("drops: chest %d gives something we don't know (%u, %u): the other player opens it themselves", number, c.kind, c.what);
+    // What it starts is a scene for both only where both are; left shut, it would start that once more.
+    if (c.kind == kChestScene && !FightTogether()) return;
     Tell(kChestNews, c);
     Log("drops: we opened chest %d (%u, %u): the other player gets the same", number, c.kind, c.what);
 }
@@ -468,7 +471,7 @@ void Drop(std::uintptr_t thread, int n) { Write<std::int32_t>(thread + kThreadTo
 std::uint8_t* InBag(int item) { return reinterpret_cast<std::uint8_t*>(Read<std::uintptr_t>(Exe() + kCharacters) + kBag + item); }
 
 bool OursToGive(Given g) {  // false: our player has had it, from the other one
-    if (!g_on || !Valid(g) || Read<std::uint32_t>(Exe() + kWorld) == kDive) return true;
+    if (!g_on || !Valid(g) || FindsAreOwn()) return true;
     g.place = static_cast<std::uint16_t>(PlaceNow());
     const SceneGifts::Way way = g_gifts.Ours(g, GetTickCount());
     if (way == SceneGifts::kGiveAndTell && LinkNewest()) Tell(kSceneGave, g);
@@ -522,6 +525,7 @@ void TheyOpened(const ChestOpened& c) {
         room = Call<int(__fastcall*)(int)>(kGiveGummi)(c.what) != 0;
         if (room) Notice(PeerName(), "found a gummi block");
     }
+    else if (c.kind == kChestScene) room = true;
     else if (c.kind == kChestMunny) GiveMunny(c.what);
     else room = GiveReward(c.what);
     // As in the game: with no room for it the chest stays shut, and can be opened once there is some.
@@ -648,7 +652,27 @@ void DropsContinued() {
 
 void DropsForget() { g_news.clear(), g_took.count = 0, g_things.Clear(), g_gifts.Clear(), g_scripts.Clear(), g_owed.clear(); }
 
+// The barrel behind the crate in the Dive is put on the side its own game's player isn't: one of us would be hitting thin air on the
+// other screen. The same side for both, the moment it appears.
+void OneBarrel() {
+    constexpr std::uint32_t kThatOne = 0x90000;
+    constexpr float kSide = -9060;
+    static std::uintptr_t done = 0;
+    if (PlaceNow() != 2 || !FightTogether()) return void(done = 0);
+    std::uintptr_t barrel = 0;
+    for (int i = 0; i < kActorCount && !barrel; ++i) {
+        const std::uintptr_t a = Exe() + kActors + static_cast<std::uintptr_t>(i) * kActorSize;
+        if ((Read<std::uint32_t>(a) & 1) && Read<std::uint32_t>(a + kId) == kThatOne) barrel = a;
+    }
+    if (barrel && barrel != done && Read<float>(barrel + kPos) != kSide) {
+        Write<float>(barrel + kPos, kSide);
+        Log("drops: the barrel stands where the other player's does");
+    }
+    done = barrel;
+}
+
 void DropsFrame(const Pose& mine) {
+    OneBarrel();
     static std::uint32_t told = 0;
     if (g_on && GetTickCount() - told >= 60) told = GetTickCount(), TellTaken();
     static int place = -1;

@@ -387,7 +387,7 @@ std::uint32_t __fastcall HookCanBeHit(std::uintptr_t a) {
 void Gift(int exp, bool hereToo = false) {
     if (g_giving || !g_on || exp <= 0) return;
     if (Down()) g_owed.Add(exp, true);  // the game gives none to somebody knocked out
-    if (!g_hits || (g_run.Together() && !hereToo) || !LinkNewest() || Read<std::uint32_t>(Exe() + kWorld) == kDive) return;  // (there they beat the same ones)
+    if (!g_hits || (g_run.Together() && !hereToo) || !LinkNewest() || (Read<std::uint32_t>(Exe() + kWorld) == kDive && !g_run.Together())) return;  // (there they beat the same ones)
     Hit h {};
     h.target = kExpGift, h.damage = exp;
     g_hits->Add(h);
@@ -654,7 +654,7 @@ int FightGroup() {
         if (const std::uintptr_t a = Actor(i); IsFoe(a)) return -1;
     return group;
 }
-bool FightBoss() { return g_boss; }
+bool FightBoss() { return g_boss && Read<std::uint32_t>(Exe() + kWorld) != kDive; }  // nobody has anything to heal with in the Dive
 
 void FightHeal(int hp) {
     if (!g_on || hp <= 0) return;
@@ -736,8 +736,8 @@ void FightFrame(const Pose& mine, std::uint32_t nowMs) {
     const Pose* peer = LinkNewest();
     // In the Game Over menu the room is still loaded, but nobody plays it.
     const auto placeOf = [](const Pose& p) { return p.flags & kInRoom && (p.hp || p.field) ? p.world << 8 | p.room : -1; };
-    // In the Dive to the Heart each player is at their own point of the lessons, with their own enemies: shared, both games' came to both.
-    const int place = placeOf(mine), theirs = peer && peer->world != kDive ? placeOf(*peer) : -1;
+    // In the Dive to the Heart too: its lessons are shared (kh1_story.cpp). Each with their own, two Darksides fell one after the other (2027-01-01).
+    const int place = placeOf(mine), theirs = peer && !OwnDive(peer->world, peer->room) ? placeOf(*peer) : -1;
     if (peer && !LinkHost()) g_times = std::clamp<int>(peer->enemyHp, 1, 3);
     if (place != g_place) g_place = place, g_roomSince = nowMs, g_foes.Clear(), g_done.clear(), g_asked.clear(), g_lastWords.clear(), g_words.Clear();
     const bool ran = g_run.Runs(), followed = g_run.Follows();

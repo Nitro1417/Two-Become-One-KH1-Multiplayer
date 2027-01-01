@@ -20,7 +20,7 @@ constexpr bool TagsDiffer() {
     return true;
 }
 static_assert(TagsDiffer(), "two messages begin alike: whoever looks first takes both");
-constexpr std::uint16_t kVersion = 17;            // raised when Pose or a rule of the two changes: both players need the same
+constexpr std::uint16_t kVersion = 18;            // raised when Pose or a rule of the two changes: both players need the same
 constexpr int kMotionSlots = 352;                 // a .mset's slot table
 
 enum class Character : std::uint8_t { kSora, kRiku, kKairi, kCount };
@@ -158,7 +158,8 @@ private:
 class LoadWait {
 public:
     static constexpr std::uint32_t kLongestMs = 5000, kSilentMs = 2000;
-    static constexpr std::uint32_t kSceneMs = 30000, kDiveMs = 300000;  // patience: still in the scene we came from; in the Dive  // as in the KH2 mod
+    // Patience: still in the scene we came from; in the Dive no limit, as they may be choosing (kSilentMs ends it if they are gone).
+    static constexpr std::uint32_t kSceneMs = 30000, kDiveMs = 24 * 3600 * 1000;
     bool Holds(const Pose* peer, std::uint32_t peerAgeMs, std::uint8_t world, std::uint8_t room, std::uint32_t nowMs,
                std::uint32_t patienceMs = 0) {  // they aren't here yet but will come: wait this long for them
         if (!waiting_) waiting_ = true, since_ = nowMs, over_ = false;

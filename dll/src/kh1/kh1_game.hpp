@@ -187,6 +187,13 @@ constexpr std::uintptr_t kSpeed = 0x233FBE4;         // float: how fast the game
 constexpr std::uintptr_t kRoomSets = 0x2DEB3CC;     // u8 per room of every world: its version
 constexpr int kRoomSetsSize = 0xEC;
 constexpr std::uint32_t kDive = 0;                  // world: Dive to the Heart
+// What is chosen in it is each player's own, as the Dream Weapons are in the KH2 mod: the weapons (its first room, scenes 4 and 5),
+// and how their Sora will grow (the three who ask, in a room to themselves). All the rest both play together.
+constexpr std::uint32_t kDiveQuestions = 5;
+constexpr bool OwnDive(std::uint32_t world, std::uint32_t room) { return world == kDive && room == kDiveQuestions; }
+constexpr bool OwnFinds(std::uint32_t world, std::uint32_t room) { return world == kDive && (!room || room == kDiveQuestions); }  // (the weapon itself)
+constexpr bool OwnPick(std::uint32_t world, std::uint32_t room, int scene) { return world == kDive && !room && (scene == 4 || scene == 5); }
+constexpr bool AfterPick(std::uint32_t world, std::uint32_t room, int scene) { return world == kDive && !room && scene == 6; }  // both have chosen
 constexpr std::uintptr_t kEventStarter = 0x238252C;  // u32: who or what the scene was started at; its script asks
 constexpr std::uint32_t kStartedAt = 0x40;           // of kScriptMore: that is so
 constexpr std::uintptr_t kRoomScript = 0x2382530;   // pointer: what kStartEvent wants first
@@ -203,6 +210,13 @@ constexpr std::uint32_t kHudHidden = 0xC;  // of kStateFlags: 4 the command menu
 constexpr Function kTakeCamera {0x1A75B0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x48, 0x8B, 0x05, 0xCB, 0xD4, 0x3A}, "script: take the camera"};
 constexpr Function kGiveControls {0x1A7660, {0x48, 0x83, 0xEC, 0x48, 0x48, 0x8B, 0x05, 0x1D, 0xD4, 0x3A, 0x00, 0x48}, "script: controls back"};
 constexpr std::uintptr_t kStateFlags = 0x2867364;  // u32
+
+// A room has two songs (its world's .wdt): slot 0 while nobody fights, slot 1 in a fight; bit 0 of kStateFlags picks (exe+0x178580
+// fades from one to the other). A scene keeps the fight's song off (bit 12). What is turned down to 0 leaves the list of what plays.
+constexpr std::uintptr_t kSongs = 0x232D508;       // i32[2]: the songs in the slots, -1 = one a scene brought
+constexpr std::uintptr_t kSongsHeld = 0x232D52C;   // u32: a script has both off
+constexpr std::uintptr_t kPlaying = 0x4D6618;      // the first of what plays: +8 the next, +0x30 i32 slot, +0x3C i32 0 = a song
+constexpr std::uint32_t kFightSong = 1, kNoFightSong = 0x1000;  // of kStateFlags
 constexpr std::uint64_t kOpWait = 4;               // a script instruction's answer: the same one again next frame
 constexpr Function kSetOf {0x17C680, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x7C, 0x24, 0x10, 0x45, 0x33}, "version of a room"};
 
@@ -243,7 +257,7 @@ constexpr std::uint32_t kWind = 8, kFalling = 0x10, kKnockedOut = 0x20;  // kWin
 constexpr int kOutFor = 0x3E4;                       // float: frames until they get up
 constexpr std::uintptr_t kRules = 0x2D22D30;         // pointer to the numbers fights go by
 constexpr int kRuleOutFor = 0x7C;                    // a byte for each character: seconds knocked out; Sora's is 0
-constexpr int kNotMine = 0x444;                      // u32, bit 0: the player's pad doesn't move him
+constexpr int kNotMine = 0x444;                      // u32, bit 0: the player's pad doesn't move him; bit 1: nor do his commands work
 constexpr std::uintptr_t kNeverDies = 0x232DD38;     // u32, off
 constexpr std::uintptr_t kInBattle = 0x2867364;      // u32, bit 0
 // What Sora's death ends in, given his motion: the Game Over scene, or in a match the room's own program for a defeat.
@@ -404,6 +418,7 @@ constexpr std::uintptr_t kAfterSora = 0x1C9CB6;        // the same once "Sora" i
 constexpr std::uintptr_t kAfterStock = 0x1C9D86;       // where the list goes on once "Stock" is in it
 constexpr std::uintptr_t kShopChoices = 0x23DE820, kShopChosen = 0x23DE81C;  // i32: the last line's number (Cancel); from 1
 constexpr std::uintptr_t kShopRow = 0x2E992AC, kShopItems = 0x2E992C8;       // i32; pointer to i32s
+constexpr int kLocked = 0x874;                       // of kCharacters: u32, what can't be used yet: 0x10 items, 0x20 talk and examine
 constexpr int kBag = 0x499;                          // of kCharacters: u8 how many, by item
 constexpr Function kAppendText {0x1C31C0, {0x48, 0x83, 0xEC, 0x08, 0x33, 0xC0, 0x4C, 0x8B, 0xDA, 0x4C, 0x8B, 0xD1}, "add to a text"};  // (text, more)
 constexpr std::uintptr_t kShopBox = 0x23DE430, kShopFill = 0x1C9C60;  // the box of that list; what fills it once it is open
@@ -509,6 +524,9 @@ constexpr Function kReadyLine {0xD2CB0, {0x48, 0x83, 0xEC, 0x28, 0x83, 0x3D, 0x7
 constexpr Function kPlayLine {0xD2CD0, {0x48, 0x83, 0xEC, 0x28, 0x83, 0x3D, 0x55, 0x39, 0x40, 0x00, 0x00, 0x74}, "play a line"};
 constexpr Function kStopLine {0xE0650, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "stop a line"};  // (file, line)
 constexpr Function kReadyFileLine {0xD3200, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x48}, "ready a line of a character"};  // (it, size, 0)
+constexpr Function kClearSlot {0xE0D40, {0x48, 0x89, 0x6C, 0x24, 0x18, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC}, "clear a song's slot"};  // (slot)
+constexpr std::uintptr_t kSoundFiles = 0x4D65D8;  // the first of the sound files loaded: +8 the next, +0x10 i32 slot, +0x30 its name
+constexpr std::int32_t kNoSlot = 0xFFFF;
 constexpr Function kPlayFileLine {0xD3370, {0x40, 0x53, 0x55, 0x56, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x78, 0x48, 0x8B}, "play a line of a character"};
 constexpr Function kStopFileLine {0xD34F0, {0x48, 0x83, 0xEC, 0x28, 0xE8, 0xE7, 0x00, 0x00, 0x00, 0x48, 0x8B, 0xC8}, "stop a line of a character"};
 constexpr Function kLinePlays {0xD34C0, {0x48, 0x83, 0xEC, 0x28, 0x4D, 0x85, 0xC0, 0x74, 0x14, 0x49, 0x8B, 0xC8}, "does a line play"};  // (file, line, 0) or (-1, -1, it)

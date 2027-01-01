@@ -94,6 +94,7 @@ static void Scenes(unsigned seed) {
     Given slide {0x0501, kChestItem, 0, 0xD9, 1}, gone {0x0501, kChestItem, 0, 0xD9, -1};
     Given g;
     Check(Valid(slide) && Valid(gone) && Valid(Given {1, kChestReward, 0, 0, 1}) && Valid(Given {1, kChestMunny, 0, 0, 500}), "what scripts give");
+    Check(Valid(ChestOpened {0x1FF, kChestScene, 1}) && !Valid(ChestOpened {0x200, kChestScene, 1}) && !Valid(ChestOpened {1, 6, 1}), "a chest that starts a scene");
     Check(!Valid(Given {1, kChestItem, 0, 0, 1}) && !Valid(Given {1, kChestItem, 0, 5, 0}) && !Valid(Given {1, kChestMunny, 0, 0, -5}) && !Valid(Given {1, kChestGummi, 0, 5, 1}) &&
               !Valid(Given {1, kChestReward, 0, 0x400, 1}), "what they don't");
     s.Theirs(slide, 1000), s.Theirs(gone, 1000);
@@ -289,7 +290,7 @@ int main() {
     Check(!Valid(d), "a place that is none");
     Check(!Valid(Taken {1, 0, 3}), "HP orbs are the taker's own");
     Check(Valid(ChestOpened {30, kChestItem, 0x66}) && Valid(ChestOpened {7, kChestMunny, 100}) && Valid(ChestOpened {7, kChestReward, 12}), "chests");
-    Check(!Valid(ChestOpened {0x300, kChestItem, 1}) && !Valid(ChestOpened {3, kChestItem, 0}) && !Valid(ChestOpened {3, 5, 1}), "chests that make no sense");
+    Check(!Valid(ChestOpened {0x300, kChestItem, 1}) && !Valid(ChestOpened {3, kChestItem, 0}) && !Valid(ChestOpened {3, 6, 1}), "chests that make no sense");
     const std::uint8_t stock[] = {0x0A, 0x05, 0x3D, 0x58, 0x53, 0x01, 0x4F, 0x07, 0x20, 0x41, 0}, riku[] = {0x3C, 0x4D, 0x4F, 0x59, 0};
     const std::uint8_t want[] = {0x0A, 0x05, 0x3C, 0x4D, 0x4F, 0x59, 0x07, 0x20, 0x41, 0};
     std::uint8_t out[32];

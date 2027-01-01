@@ -926,9 +926,9 @@ void RoomScripts() {
     DropsForget(), told = {0, kChestReward, 0, 2, 1}, theirs(5, 2);
     place(5, 2), thread[kThreadStack / 4 + 4] = 77;
     Expect(run(kScriptReward, 0, 2, 4) == 2 && top() == 3, "the same reward in their room, before the story came: only taken off the stack", top());
-    g_told.clear(), place(kDive, 1);
+    g_told.clear(), place(kDive, 0);
     const int bag = Bag(0xD9);
-    Expect(run(kScriptBag, 0xD9, 1, 7) == 2 && Bag(0xD9) == bag + 1 && g_told.empty(), "in the Dive each has their own", Bag(0xD9));
+    Expect(run(kScriptBag, 0xD9, 1, 7) == 2 && Bag(0xD9) == bag + 1 && g_told.empty(), "the weapon chosen in the Dive is each player's own", Bag(0xD9));
     place(5, 1), g_peer = false;
     Expect(run(kScriptBag, 0xD9, 1, 7) == 2 && Bag(0xD9) == bag + 2 && g_told.empty(), "alone: the game's own", Bag(0xD9));
     g_peer = true, DropsForget(), told = {0, kChestItem, 0xC, 0xD9, 1}, told.place = 0x0502;

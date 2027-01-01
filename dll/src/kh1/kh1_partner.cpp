@@ -235,6 +235,22 @@ void* DrawBody(std::uintptr_t sora, std::uintptr_t view, std::uintptr_t how, std
     return drawn;
 }
 
+// The other player's Sora beside ours in a scene, in the same pose and with what he holds.
+void DrawSoraAside(std::uintptr_t sora, std::uintptr_t view, std::uintptr_t how, std::uintptr_t actor, const TwinPlace& aside) {
+    const auto* now = reinterpret_cast<const Matrix*>(FromHandle(Read<std::uint32_t>(sora + kSkelMatrices)));
+    const std::uintptr_t model = Read<std::uintptr_t>(sora) ? Read<std::uintptr_t>(Read<std::uintptr_t>(sora)) : 0;
+    const int joints = model ? JointsOf(model) : 0;
+    if (!now || joints <= 0 || joints > kSceneJoints) return;
+    std::memcpy(reinterpret_cast<void*>(g_heldSkeleton), reinterpret_cast<const void*>(sora), kSkeletonSize);
+    Write<std::uint32_t>(g_heldSkeleton + kSkelMatrices, Call<HandleOfFn>(kHandleOf)(g_heldSkeleton + kSkeletonSize));
+    auto* to = reinterpret_cast<Matrix*>(g_heldSkeleton + kSkeletonSize);
+    for (int i = 0; i < joints; ++i) to[i] = now[i], to[i].m[3][0] += aside.dx, to[i].m[3][2] += aside.dz;
+    const Held ours = HeldIn(how);
+    if (ours.mesh) HoldTheirs(how, ours);
+    g_draw(g_heldSkeleton, view, how, actor);
+    Hold(how, ours);
+}
+
 std::uintptr_t ModelOf(std::uintptr_t skeleton) {
     const std::uintptr_t parts = Read<std::uintptr_t>(skeleton);
     return parts ? Read<std::uintptr_t>(parts) : 0;
@@ -269,9 +285,12 @@ void* __fastcall HookDraw(std::uintptr_t skeleton, std::uintptr_t view, std::uin
     } else if (actor == Read<std::uintptr_t>(Exe() + kSoraActor)) {
         g_holds = Read<std::uintptr_t>(how + kDrawHeld) != 0;
         // Story scenes keep Sora: they are about him, and only he moves his face. (kInCutscene is also set at a chest.) Not in the
-        // Dive to the Heart: everyone is alone there, and the lessons in fighting are one long scene too.
-        if (g_own.came && actor == g_own.sora && g_own.retarget.Ready() && (!InScene() || Read<std::uint32_t>(Exe() + kWorld) == kDive))
-            return DrawBody(skeleton, view, how, actor, &g_own.retarget, g_own.skeleton, g_own.held, BladeOurs(), g_holds);
+        // Dive to the Heart: the lessons are long scenes too, and each player is taught with their own character. Sora then stands beside.
+        if (g_own.came && actor == g_own.sora && g_own.retarget.Ready() && (!InScene() || Read<std::uint32_t>(Exe() + kWorld) == kDive)) {
+            void* out = DrawBody(skeleton, view, how, actor, &g_own.retarget, g_own.skeleton, g_own.held, BladeOurs(), g_holds);
+            if (g_twin) DrawSoraAside(skeleton, view, how, actor, g_twinPlace);
+            return out;
+        }
         if (g_twin) {
             void* out = g_draw(skeleton, view, how, actor);
             if (g_own.retarget.Ready()) return DrawBody(skeleton, view, how, actor, &g_own.retarget, g_own.skeleton, g_own.held, BladeOurs(), g_holds, &g_twinPlace), out;
@@ -490,7 +509,9 @@ void TwinFrame(const Pose* partner, const Pose& mine) {
     const bool ready = own ? g_own.came && g_own.sora == sora && g_own.retarget.Ready() : g_step == Step::kLoaded && g_loaded == who && g_retarget.Ready();
     const bool was = g_twin;
     g_twin = false;
-    if (!wanted || !sora || !kFiles[static_cast<int>(who)].map || !SceneTogether()) return g_twinPlace.Reset();
+    // The Dive's first lesson is still a scene while they fight in it: there both walk around themselves.
+    const bool free = mine.field && partner && partner->field;
+    if (!wanted || !sora || free || !kFiles[static_cast<int>(who)].map || !SceneTogether()) return g_twinPlace.Reset();
     if (!ready) return;
     float others[kActorCount][2];
     int n = 0;
@@ -725,6 +746,7 @@ void PartnerFrame(const Pose* partner, const Pose& mine, std::uint32_t nowMs) {
     TwinFrame(partner, mine);
     const bool here = partner && partner->field && mine.field && partner->world == mine.world && partner->room == mine.room;
     if (!here) {
+        if (partner && SceneTogether()) BladeFrame(partner->blade, room, nowMs);  // whoever stands beside Sora has it in the scene too
         if (g_actor) Remove(!partner ? "not connected" : !mine.field ? "a scene here" : "they are somewhere else");
         // For a scene they are wanted at once: it may be over before a room has settled. The main menu shows them wherever they are.
         const bool wanted = partner && kFiles[partner->character].map && g_tries < kTries &&

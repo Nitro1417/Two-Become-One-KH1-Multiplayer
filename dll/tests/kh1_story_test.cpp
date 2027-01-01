@@ -217,6 +217,9 @@ void AtTheStart() {
     SceneGate c;
     c.Holds(5, true, true, false, false, 100), c.Holds(5, true, true, true, false, 50000);
     Check(c.Holds(5, true, true, true, false, 59999) && !c.Holds(5, true, true, true, false, 60000), "they are here and don't get it: on after a while");
+    SceneGate e;
+    e.Holds(6, true, true, true, false, 100, true);
+    Check(e.Holds(6, true, true, true, false, 900000, true) && !e.Holds(6, true, true, true, true, 900016, true), "they are still choosing: as long as they take");
     SceneGate d;
     d.Holds(6, true, true, false, false, 100), d.Leave();
     Check(d.Holds(6, true, true, true, true, 200) && !d.Came() && !d.Holds(0, false, true, false, false, 300) && d.Holds(6, true, true, false, false, 400), "called off: held until the room is gone, and there again the next time");

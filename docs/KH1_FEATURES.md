@@ -27,7 +27,7 @@ State: `seen` = works in the real game (solo test); `done` = built, not yet seen
 
 | KH2's rule | KH2 file | KH1 |
 | --- | --- | --- |
-| A cutscene starts in both games together; the faster player waits at its end | load_barrier, scene_sync | works between two real games on one PC 2026-12-30; not in the Dive to the Heart (own choices) |
+| A cutscene starts in both games together; the faster player waits at its end | load_barrier, scene_sync | works between two real games on one PC 2026-12-30; the Dive too since 2027-01-01 (own picks, its fights and finds are shared) |
 | Only the host skips; the friend's game skips with it. Both can pause it | skip_sync, pause_sync | works between two real games on one PC 2026-12-30 |
 | The other player stands next to you in story scenes (option) | cutscene_twin | seen in both real games 2026-12-31 (kh1_twin.hpp, kh1_partner.cpp): Riku or Kairi, unless the scene has its own |
 | Apart: "<name> is at a story event: press F6 to join", for 60 s | free_roam | part: shown once |

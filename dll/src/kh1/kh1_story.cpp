@@ -101,8 +101,8 @@ void Put(const std::uint8_t* story) {  // from the other player: Continue doesn'
     }
 }
 
-// In the Dive to the Heart each player answers for themselves (weapon, questions: how their Sora will grow), so its scenes and
-// how far it is are never shared. Whoever is through first waits for the other.
+// In the Dive to the Heart each player answers for themselves (weapon, questions: how their Sora will grow), so the story's bytes
+// are never shared there; its scenes are, but for those choices (OwnPick, OwnDive). Whoever has chosen first waits for the other.
 std::uint32_t g_theirDive = 0;  // the rooms of it the other player has been in, a bit each; 0 = they aren't in it
 void DiveFrame(const Pose* peer) {
     if (!peer || !(peer->flags & (kInRoom | kLoadingNow))) return;  // (between two rooms)
@@ -152,6 +152,35 @@ bool JustTalks() { return !Event() && g_controls && OnesOwnTalk(g_talk); }
 
 int SceneId() { return Event() ? Event() : g_own; }
 
+// A scene can end with the player still held: whatever started it (a chest) lets go of him a moment later. Started for the other
+// player's sake there is no such thing here, and ours stood still for good (the crate in the Dive, 2027-01-01).
+bool g_theirsRan = false;  // the last scene was one of those
+void LetGo() {
+    static int frames = 0;
+    if (Now(kLoading)) return void(g_theirsRan = false);
+    if (!g_theirsRan || Event() || Now(kInCutscene)) return void(frames = 0);
+    if (++frames < 15) return;
+    frames = 0, g_theirsRan = false;
+    const std::uintptr_t sora = Read<std::uintptr_t>(Exe() + kSoraActor);
+    const std::uint32_t held = sora ? Read<std::uint32_t>(sora + kNotMine) : 0;
+    if (!(held & 3) || Down()) return;
+    Write<std::uint32_t>(sora + kNotMine, held & ~3u);
+    Log("story: our player was still held after their scene: let go");
+}
+
+// The Dive locks items and talking, and each opens by a lesson of one's own: whoever first walks up to the door, whoever picks
+// something up. Brought along past it, a player could never talk to the three who ask (2027-01-01): the door's scene opens one,
+// the rooms after it both.
+void Unlock() {
+    if (Now(kWorld) != kDive || Now(kLoading)) return;
+    const std::uint32_t room = Now(kRoom), open = room == 4 || room == 5 ? 0x30 : room == 2 && Event() >= 4 ? 0x20 : 0;
+    const std::uintptr_t all = open ? Read<std::uintptr_t>(Exe() + kCharacters) : 0;
+    const std::uint32_t locked = all ? Read<std::uint32_t>(all + kLocked) : 0;
+    if (!(locked & open)) return;
+    Write<std::uint32_t>(all + kLocked, locked & ~open);
+    Log("story: talking%s opened: the lesson was the other player's", open & 0x10 ? " and items" : "");
+}
+
 // Scenes without a number: known by PAUSE offering to skip them.
 void FollowOwn() {
     const std::uint32_t now = GetTickCount();
@@ -197,11 +226,14 @@ std::uint64_t __fastcall HookRun() {
     if (g_hidden) Write<std::uint32_t>(Exe() + kScriptMore, Now(kScriptMore) | 1);
     g_hidden = false;
     FollowOwn();
+    LetGo();
+    Unlock();
     const Pose* peer = Peer();
     const int id = SceneId(), theirs = peer && peer->flags & kInRoom ? peer->event : 0;
     if (id) g_scenePlace = Now(kWorld) << 8 | Now(kRoom);
     else g_withThem = 0, g_waits = false;
-    const int start = g_scene.Frame(id, g_together, theirs, peer ? peer->eventCount : 0);
+    // Theirs after the choice is no reason to end ours.
+    const int start = g_scene.Frame(id, g_together, AfterPick(Now(kWorld), Now(kRoom), theirs) ? 0 : theirs, peer ? peer->eventCount : 0);
     const bool free = !id && !Now(kEventLoading) && !(Now(kInCutscene) & (kEventBit | 4)) && !(Now(kScriptMore) & 0x3000) &&
                       !Now(kLoading) && !Now(kMenuOpen);
     if (start && start <= SceneShare::kTalk && free) Settle("before their scene", true);
@@ -215,7 +247,7 @@ std::uint64_t __fastcall HookRun() {
         if (peer->talk) Write<std::uint32_t>(Exe() + kEventStarter, peer->talk);
         Call<StartFn>(kStartEvent)(Read<void*>(Exe() + kRoomScript), start);
         if (peer->talk) Write<std::uint32_t>(Exe() + kScriptMore, Now(kScriptMore) | kStartedAt);
-        g_forThem = false;
+        g_forThem = false, g_theirsRan = Event() != 0;
         if (peer->holds & 64 && Event() && !(Now(kScriptMore) & kCameraTaken)) {
             Call<std::uint64_t(__fastcall*)(std::uintptr_t)>(kTakeCamera)(Exe() + kEventThread);
             g_tookCamera = true;
@@ -239,8 +271,10 @@ std::uint64_t __fastcall HookRun() {
         return 0;
     }
     static bool held = false;
-    const bool waits = g_gate.Holds(id, id && Now(kScriptMore) & 1 && !Now(kLoading) && !InMatch() && Now(kWorld) != kDive,
-                                    peer && peer->flags & (kInRoom | kLoadingNow) && peer->world != kDive, g_together, peer && peer->holds & 16, GetTickCount());
+    const bool after = AfterPick(Now(kWorld), Now(kRoom), id);
+    // In the same scene already is enough: some can be skipped only after a text, which each player reads at their own pace.
+    const bool waits = g_gate.Holds(id, id && (after || Now(kScriptMore) & 1) && !Now(kLoading) && !InMatch() && !OwnDive(Now(kWorld), Now(kRoom)) && !OwnPick(Now(kWorld), Now(kRoom), id),
+                                    peer && peer->flags & (kInRoom | kLoadingNow) && (peer->world == kDive) == (Now(kWorld) == kDive), g_together, peer && (theirs == id || (peer->holds & 16 && !after)), GetTickCount(), after);
     if (waits != held) Log("story: scene %d: %s%s", id, waits ? "waiting at its start for the other player" : "on from its start: ", waits ? "" : g_gate.Why());
     held = waits;
     if (waits) return 0;
@@ -390,7 +424,7 @@ void StoryInit(bool solo) {
 
 void StoryPlace(Pose* mine) {
     mine->set = static_cast<std::uint8_t>(Now(kRoomSet));
-    mine->event = mine->flags & kInRoom && mine->world != kDive ? static_cast<std::uint8_t>(SceneId()) : 0;
+    mine->event = mine->flags & kInRoom && !OwnDive(mine->world, mine->room) && !OwnPick(mine->world, mine->room, SceneId()) ? static_cast<std::uint8_t>(SceneId()) : 0;
     mine->eventCount = g_scene.count;
     mine->skips = g_skips;
     mine->eventPlaces = g_scene.places;
@@ -427,7 +461,7 @@ void StoryFrame(const Pose& mine, std::uint32_t nowMs) {
     const Pose* peer = Peer();
     DiveFrame(peer);
     g_together = peer && peer->flags & kInRoom && mine.flags & kInRoom && peer->world == mine.world && peer->room == mine.room &&
-                 peer->set == mine.set && mine.world != kDive;
+                 peer->set == mine.set && !OwnDive(mine.world, mine.room);
     if (peer && peer->skips != g_skipsSeen) {
         g_skipNow = g_withThem ? g_withThem : Opening() && InDive(peer) ? kOpening : 0;
         g_skipsSeen = peer->skips;
@@ -467,11 +501,12 @@ void StoryHeard(const void* data, int len) {
 }
 
 std::uint32_t SceneHeldMs() { return g_waits ? g_scene.HeldMs() : 0; }
+bool SpotAfterPick() { return AfterPick(Now(kWorld), Now(kRoom), Event()); }
 std::uint32_t SpotHeldMs() { return g_gate.Waits() ? (std::max)(1ul, GetTickCount() - g_gate.Since()) : 0; }
 
 // The scene has taken its first steps already: the story becomes what it was before, so it is there again the next time.
 void SpotLeave() {
-    if (!g_gate.Waits() || g_gate.Leaves()) return;
+    if (!g_gate.Waits() || g_gate.Leaves() || SpotAfterPick()) return;
     std::uint8_t before[kStoryBytes];
     const bool known = g_calm.Before() != nullptr;
     if (known) std::memcpy(before, g_calm.Before(), kStoryBytes);
@@ -487,7 +522,7 @@ bool StillInScene(const Pose* peer) {
 }
 
 std::uint32_t ComingMs(const Pose* peer) {
-    if (StillInScene(peer)) return LoadWait::kSceneMs;
+    if (StillInScene(peer) && !InDive(peer)) return LoadWait::kSceneMs;
     if (g_on && Now(kWorld) == kDive) return g_theirDive && !(g_theirDive >> Now(kRoom) & 1) ? LoadWait::kDiveMs : 0;  // its platforms one by one, together
     return g_on && g_lastWorld == static_cast<int>(kDive) && Now(kWorld) != kDive && InDive(peer) ? LoadWait::kDiveMs : 0;
 }
