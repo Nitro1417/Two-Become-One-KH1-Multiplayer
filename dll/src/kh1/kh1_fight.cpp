@@ -375,11 +375,11 @@ std::uint32_t __fastcall HookCanBeHit(std::uintptr_t a) {
     return (g_run.Runs() || g_curing) && Here(a) && (Read<std::uint32_t>(a) & 0x8048) == 0x8000;
 }
 
-// Somewhere else the other player gets the EXP too. Here their own enemy gives it.
-void Gift(int exp, bool boss = false) {
+// Somewhere else the other player gets the EXP too. Here (unless hereToo) their own enemy gives it.
+void Gift(int exp, bool hereToo = false) {
     if (g_giving || !g_on || exp <= 0) return;
     if (Down()) g_owed.Add(exp, true);  // the game gives none to somebody knocked out
-    if (!g_hits || (g_run.Together() && !boss) || !LinkNewest()) return;
+    if (!g_hits || (g_run.Together() && !hereToo) || !LinkNewest()) return;
     Hit h {};
     h.target = kExpGift, h.damage = exp;
     g_hits->Add(h);
@@ -394,6 +394,15 @@ void __fastcall HookExpOf(std::uintptr_t a, int exp) {
     g_expOf(a, exp), Gift(exp, boss);
 }
 void __fastcall HookExpAt(std::uintptr_t at, int exp) { g_expAt(at, exp), Gift(exp); }
+
+// The bonus for a parry or a skilled hit ("tech"): only the game of who did it gives it. What rooms' scripts give both games do.
+using AddExpFn = void(__fastcall*)(int);
+AddExpFn g_addExp = nullptr;
+void __fastcall HookAddExp(int exp) {
+    const bool tech = reinterpret_cast<std::uintptr_t>(_ReturnAddress()) - Exe() == kTechExp;
+    g_addExp(exp);
+    if (tech) Gift(exp, true);
+}
 
 int __fastcall HookTell(int a, int b) {
     if (!g_on || !g_run.Together()) return g_tell(a, b);
@@ -614,6 +623,7 @@ void FightInit(bool solo) {
            Hook(kCanBeHit, reinterpret_cast<void*>(&HookCanBeHit), reinterpret_cast<void**>(&g_canBeHit)) &&
            Hook(kExpOf, reinterpret_cast<void*>(&HookExpOf), reinterpret_cast<void**>(&g_expOf)) &&
            Hook(kExpAt, reinterpret_cast<void*>(&HookExpAt), reinterpret_cast<void**>(&g_expAt));
+    if (g_on && !Hook(kAddExp, reinterpret_cast<void*>(&HookAddExp), reinterpret_cast<void**>(&g_addExp))) Log("fight: EXP for parries isn't shared");
     PreyInit();
     if (!g_on) Log("fight: OFF: each game keeps its own enemies");
 }

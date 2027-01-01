@@ -6,7 +6,8 @@ Early version: story, enemies, bosses, spells, summons, EXP, munny and drops are
 You don't install this by itself: the Two Become One launcher downloads and updates it when you pick Kingdom Hearts.
 The launcher comes with the [KH2 mod](https://github.com/Nitro1417/Two-Become-One-KH2-Multiplayer).
 
-No pictures ship with this mod. The drawn Kairi face it can show if you have it is from [Playable Kairi](https://www.nexusmods.com/kingdomheartsfinalmix/mods/107) by Napstio
+No pictures or other mods ship with this one. The launcher gets the KH2-style camera and Kairi's drawn face from their makers' GitHub pages, and helps with Critical mode
+and the HD textures, which are only on Nexus. Kairi's face is from [Playable Kairi](https://www.nexusmods.com/kingdomheartsfinalmix/mods/107) by Napstio
 (portraits by lucas_lincognito and KataKazai): see [dll/CREDITS.md](dll/CREDITS.md).
 
 Build: `dll\build.ps1`, then `python tools\make_release.py v0.1.0`. How it works: [docs/KH1.md](docs/KH1.md).

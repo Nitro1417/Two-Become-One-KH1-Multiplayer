@@ -45,6 +45,7 @@ std::uintptr_t g_stylePage = 0;
 StartTogether g_start;
 StartTogether::State g_theirs = StartTogether::kNotReady;
 int g_theirDifficulty = 0;
+const std::uint32_t g_since = GetTickCount();
 
 std::uint32_t Now(std::uintptr_t at) { return Read<std::uint32_t>(Exe() + at); }
 bool Playing() { const std::uint32_t m = Now(kAppMode); return m == kModeRoom || m == 7 || m == 9 || m == kModeLand || m == 11; }
@@ -63,13 +64,46 @@ bool Choose(bool coop) {
     return true;
 }
 
-// The host's difficulty counts for both. Before the window's last step, which gives what Proud gives.
+// Re:Form's Critical mode, if the player has that mod. Its loader brings it in a moment after us.
+CriticalSwitch Critical() {
+    static CriticalSwitch found;
+    static std::uint32_t last = 0;
+    static bool looked = false;
+    const std::uint32_t now = GetTickCount();
+    if (looked || (last && now - last < 1000)) return found;
+    last = now | 1;
+    const auto base = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(L"ReFormDifficulty.dll"));
+    if (!base) return found;
+    looked = true;
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    const CriticalSwitch s = FindCritical(base + nt->OptionalHeader.BaseOfCode, nt->OptionalHeader.SizeOfCode);
+    const auto inside = [&](const std::uint8_t* p) { return p > base && p < base + nt->OptionalHeader.SizeOfImage; };
+    if (inside(s.on) && inside(s.chosen)) found = s;
+    Log("title: Critical mode mod: %s", found.on ? "here" : "another version, its Critical can't be shared");
+    return found;
+}
+
+int DifficultyNow() {
+    const std::uintptr_t at = Difficulty();
+    const int is = at ? std::clamp(Read<std::int32_t>(at), 0, kProud) : 0;
+    const CriticalSwitch c = Critical();
+    return is == kProud && c.on && *c.on ? kCritical : is;
+}
+
+// The host's difficulty counts for both: in a new game (before the window's last step, which gives what it starts with) and in
+// any other, for as long as we play together.
 void TakeDifficulty() {
     const std::uintptr_t at = Difficulty();
-    const int is = at ? Read<std::int32_t>(at) : 0;
-    if (!at || LinkHost() || is == g_theirDifficulty) return;
-    Write<std::int32_t>(at, g_theirDifficulty);
-    Log("title: the host's difficulty: %d instead of %d", g_theirDifficulty, is);
+    if (!at || LinkHost()) return;
+    const CriticalSwitch c = Critical();
+    const int is = DifficultyNow(), wanted = g_theirDifficulty == kCritical && !c.on ? kProud : g_theirDifficulty;
+    static bool said = false;
+    if (g_theirDifficulty == kCritical && !c.on && !said && Playing() && GetTickCount() - g_since > 20000)
+        said = true, Notice(PeerName(), "plays on Critical", "get it in the launcher"), Log("title: the host plays on Critical, and that mod isn't here: Proud");
+    if (is == wanted) return;
+    Write<std::int32_t>(at, (std::min)(wanted, kProud));
+    if (c.on) *c.on = wanted == kCritical, *c.chosen = 0;
+    Log("title: the host's difficulty: %d instead of %d", wanted, is);
 }
 
 int NewStep() { return Read<std::int32_t>(Exe() + kNewGameStep); }
@@ -250,9 +284,9 @@ void TitleFrame(std::uint32_t nowMs) {
     const bool playing = Playing();
     if (!g_coop || nowMs - told < (playing ? 500u : 100u)) return;
     told = nowMs;
-    const std::uintptr_t at = Difficulty();
+    if (playing && g_theirs == StartTogether::kPlaying) TakeDifficulty();
     const StartPacket p {kStartMagic, kVersion, static_cast<std::uint8_t>(playing ? StartTogether::kPlaying : g_started ? StartTogether::kBoth : g_start.Now()),
-                         static_cast<std::uint8_t>(at ? std::clamp(Read<std::int32_t>(at), 0, 2) : 0)};
+                         static_cast<std::uint8_t>(DifficultyNow())};
     LinkSend(&p, sizeof(p));
 }
 
@@ -261,7 +295,7 @@ bool TitleHeard(const void* data, int len) {
     if (len != sizeof(p)) return false;
     std::memcpy(&p, data, sizeof(p));
     if (p.magic != kStartMagic) return false;
-    if (p.version != kVersion || p.state > StartTogether::kPlaying || p.difficulty > 2) return true;
+    if (p.version != kVersion || p.state > StartTogether::kPlaying || p.difficulty > kCritical) return true;
     if (p.state != g_theirs) Log("title: the other player: %s", p.state == StartTogether::kPlaying ? "playing" : p.state == StartTogether::kBoth ? "ready, and knows we are" : p.state == StartTogether::kReady ? "ready" : "not ready");
     g_theirs = static_cast<StartTogether::State>(p.state);
     g_theirDifficulty = p.difficulty;

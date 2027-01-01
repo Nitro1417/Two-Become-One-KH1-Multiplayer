@@ -16,6 +16,11 @@ constexpr std::uint8_t kMateOut = 0x20;  // Foe::state of Donald or Goofy: a bos
 constexpr std::uint8_t kFoeDead = 1, kFoeSlow = 0x80;                       // Foe::state: no HP left; their game is in slow motion
 constexpr std::uint32_t kAtPlayer = 0, kExpGift = 1, kHealGift = 2, kMpGift = 3, kRoomWord = 4,
                         kDropped = 5, kTaken = 6, kChestNews = 7, kBought = 8, kBroken = 9, kSceneGave = 10, kCastNews = 11, kGrabbed = 12;  // Hit::target when it isn't an enemy
+
+// Getting up after floating: only with a motion his set in this room has. Most have none of the two.
+constexpr std::uint32_t kGetsUp = 0x1000044, kFlies = 0x75, kStands = 0;  // motions; bit 24: busy until it ends
+constexpr std::uint32_t MotionUp(bool hasGetsUp, bool hasFlies) { return hasGetsUp ? kGetsUp : hasFlies ? kFlies : kStands; }
+
 constexpr int kFoesInPacket = 32, kHitsInPacket = 6;
 
 #pragma pack(push, 1)

@@ -103,6 +103,7 @@ const std::uint8_t* __fastcall HookText(int id) {
     if (g_helpOurs && id == kConfigHelpText) return OurText(!LinkHost() ? kHelpFriend : kHelpNormal + std::clamp(EnemyHp(), 1, 3) - 1);
     if (id >= kOurTexts && id < kOurTexts + kTexts) return OurText(id - kOurTexts);
     if (const auto* title = TitleText(id)) return title;
+    if (const auto* over = OverText(id)) return over;
     return Mine(id, g_text(id));
 }
 

@@ -157,6 +157,7 @@ static void Exp() {
 }
 
 int main() {
+    Check(MotionUp(false, false) == kStands && MotionUp(false, true) == kFlies && MotionUp(true, false) == kGetsUp, "getting up: only a motion his set has");
     Exp();
     Rooms(), Hits(), Foes(), Bosses(), Words();
     std::printf(g_failures ? "FAILED (%d)\n" : "PASS\n", g_failures);

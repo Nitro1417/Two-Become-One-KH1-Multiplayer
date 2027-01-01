@@ -17,4 +17,15 @@ src/kh1 is written for KH1.
 No pictures ship with this mod. The faces in the HP gauge are read from the player's own Kingdom Hearts Re:Chain of Memories.
 The drawn Kairi face the mod can show instead (`kairi.dds`) comes from **Playable Kairi** by Napstio
 (https://www.nexusmods.com/kingdomheartsfinalmix/mods/107), portraits by lucas_lincognito and KataKazai. It is theirs and is not
-included here: whoever wants it downloads their mod, and the launcher takes the face from that download.
+included here: the launcher downloads it to the player's PC from Napstio's own GitHub page (https://github.com/Napstio/KH1KairiMod-KairiKH1).
+
+# Other mods
+
+None of these ship with this mod. The launcher downloads them from their makers, or takes them from the player's own download:
+
+- **KH2-Style Camera** by camochase (MIT, https://github.com/Camochase/KH2-Style-Camera)
+- **LuaBackend** by Sirius902 and others (GPL-3.0, https://github.com/Sirius902/LuaBackend), which runs it
+- **Re:Form Difficulty** (Critical mode, https://www.nexusmods.com/kingdomheartsfinalmix/mods/346)
+- **HD Textures** by TieuLink (https://www.nexusmods.com/kingdomheartsfinalmix/mods/4)
+
+Opening chests during a fight is our own code, after the idea of KSX's *Open Chest in Battle*.

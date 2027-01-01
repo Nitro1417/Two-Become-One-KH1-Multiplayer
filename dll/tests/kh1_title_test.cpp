@@ -51,6 +51,30 @@ int main(int argc, char** argv) {
     Expect(never, "20000 tries with lost packets: nobody starts while the other has gone back");
     Expect(always, "and both start in the end");
 
+    // The Critical mode mod's switch, in code as its compiler writes it.
+    {
+        std::uint8_t code[400] = {};
+        const auto put = [&](int at, int on, int chosen) {
+            const std::uint8_t k[] = {0x0F, 0xB6, 0x05, 0, 0, 0, 0, 0x85, 0xC0, 0x75, 0x15, 0x0F, 0xB6, 0x05, 0, 0, 0, 0, 0x85, 0xC0, 0x75, 0x0A, 0xC7, 0x44, 0x24, 0x20, 0, 0, 0, 0,
+                                      0xEB, 0x08, 0xC7, 0x44, 0x24, 0x20, 1, 0, 0, 0, 0x0F, 0xB6, 0x44, 0x24, 0x20, 0x88, 0x05, 0, 0, 0, 0, 0xC6, 0x05, 0, 0, 0, 0, 0};
+            std::memcpy(code + at, k, sizeof(k));
+            const int to[][3] = {{3, 4, on}, {14, 4, chosen}, {47, 4, on}, {53, 5, chosen}};
+            for (const auto& t : to) {
+                const std::int32_t far = t[2] - (at + t[0] + t[1]);
+                std::memcpy(code + at + t[0], &far, 4);
+            }
+        };
+        Expect(!FindCritical(code, sizeof(code)).on, "no such code: no switch");
+        put(40, 300, 301);
+        const CriticalSwitch s = FindCritical(code, sizeof(code));
+        Expect(s.on == code + 300 && s.chosen == code + 301, "Critical's switch is found");
+        Expect(!FindCritical(code, 90).on, "cut off: not read past the end");
+        put(140, 310, 311);
+        Expect(!FindCritical(code, sizeof(code)).on, "twice: not sure, so none");
+        std::memset(code, 0, sizeof(code)), put(40, 300, 300);
+        Expect(!FindCritical(code, sizeof(code)).on, "one address for both: none");
+    }
+
     Expect(!label::Words("UK_title_img141.dds") && !label::Words("xa_ex_0010") && label::Words("UK_title_img140"), "only THEATER's picture is ours");
     Expect(!std::strcmp(label::Words("GR_title_img140.dds"), "LADEN (KOOP)"), "in the game's language");
     for (const char* lang : {"UK_", "FR_", "GR_", "IT_", "SP_"}) {

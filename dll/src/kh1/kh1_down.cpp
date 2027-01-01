@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "kh1.hpp"
+#include "kh1_fight.hpp"
 
 namespace kh1coop {
 namespace {
@@ -25,7 +26,8 @@ using ActorFn = void(__fastcall*)(std::uintptr_t);
 
 constexpr std::int32_t kOutMs = 30000, kAfterFightMs = 6000;  // as in the KH2 mod
 constexpr float kLong = 36000.0f;                             // frames: the game's own count must not run out before ours
-constexpr std::uint32_t kLiesInWater = 0x6C, kLiesInAir = 0x8D, kGetsUp = 0x1000044, kFlies = 0x75;  // motions; bit 24: busy until it ends
+constexpr std::uint32_t kLiesInWater = 0x6C, kLiesInAir = 0x8D;  // motions
+constexpr std::uint32_t kBusy = 4;                           // of an actor's first word
 constexpr float kIntoFloating = 12.0f;                        // frames
 constexpr int kUpWith = 26;                                   // % of the HP
 
@@ -107,18 +109,27 @@ bool Lies(std::uintptr_t sora) {
 // He is busy (his first word, bit 2) until his motion ends, and the floating never does: over once he isn't knocked out any more.
 // The game gets him up from its own motion only, so we do. Flying (Neverland's clock tower) he has none for it: he flies on.
 void StopFloating(std::uintptr_t sora) {
-    if ((Read<std::uint32_t>(sora + kMotion) & 0xFFFF) == kFloats && !(Ailments(sora) & (kFalling | kKnockedOut)))
-        Call<MotionFn>(kPlayMotion)(sora, HasMotion(sora, kGetsUp & 0xFFFF) ? kGetsUp : kFlies, kIntoFloating);
+    if ((Read<std::uint32_t>(sora + kMotion) & 0xFFFF) != kFloats || Ailments(sora) & (kFalling | kKnockedOut)) return;
+    const std::uint32_t up = MotionUp(HasMotion(sora, kGetsUp & 0xFFFF), HasMotion(sora, kFlies));
+    Call<MotionFn>(kPlayMotion)(sora, up, kIntoFloating);
+    if (up != kGetsUp) Write<std::uint32_t>(sora, Read<std::uint32_t>(sora) & ~kBusy);  // (these never end either)
+}
+
+void Dies(std::uintptr_t sora) {
+    Call<ActorFn>(kGetUp)(sora);
+    Call<void(__fastcall*)(std::uint32_t)>(kSoraDies)(kLies);
 }
 
 // Nobody is left standing: the game's own end, by a last hit. Lying there nothing hurts him, and only the game itself gets him
 // out of that pose, as long as he counts as knocked out with some HP at its next step. So he keeps the mark and gets the HP
 // first, and the hit comes once he is getting up, until it is felt. Still falling over he is hit at once, with no mark: with it
-// he would only lie down again, without HP.
+// he would only lie down again, without HP. Now and then he doesn't feel it for a long time (43 s, 2026-12-31), and the other
+// player waits at their menu: after two misses he dies as the game does it once he has felt one.
 void LastHit(std::uintptr_t sora, bool first, bool theyStand, std::int32_t passed) {
     static std::int32_t stands = 0, lies = 0;
-    static int frames = 0;
-    if (first) stands = lies = frames = 0;
+    static int frames = 0, misses = 0;
+    if (first) stands = lies = frames = misses = 0;
+    if (misses > 2) return;  // dead
     if ((stands = theyStand ? stands + passed : 0) > 4000) {  // (a last hit of their own takes a moment too)
         g_over = false;
         return Log("down: the other player is up after all");
@@ -128,6 +139,7 @@ void LastHit(std::uintptr_t sora, bool first, bool theyStand, std::int32_t passe
     if (first || (Hp() <= 0 && lies >= 1200)) {
         const bool out = Lies(sora);
         if (!first) Log("down: the last hit once more (%s)", out ? "he lies there" : "he doesn't lie");
+        if (!first && ++misses > 2) return Dies(sora), Log("down: he dies without it");
         Ailments(sora) = (Ailments(sora) & ~(kFalling | kKnockedOut)) | (out ? kKnockedOut : 0);
         g_changeHp(sora, 1 - Hp());
         lies = 0, frames = 1;
@@ -220,8 +232,7 @@ void DownFrame(const Pose& mine, std::uint32_t nowMs) {
         Hold(sora, false);
         g_down = false, g_over = true;
         if (match) {  // no last hit is felt there (played 2026-12-31): straight to what it leads to
-            Call<ActorFn>(kGetUp)(sora);
-            Call<void(__fastcall*)(std::uint32_t)>(kSoraDies)(kLies);
+            Dies(sora);
             return Log("down: the match is lost");
         }
         return LastHit(sora, true, false, 0);

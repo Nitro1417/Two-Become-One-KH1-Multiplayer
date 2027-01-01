@@ -236,7 +236,7 @@ const std::uint8_t* TitleText(int id);  // our words for one of the menus' texts
 void OverInit();           // one Game Over for both (kh1_over.cpp)
 void OverFrame(const Pose& mine, std::uint32_t nowMs);
 bool OverHeard(const void* data, int len);
-bool OverScreen(Screen* s);
+const std::uint8_t* OverText(int id);  // as TitleText, for the Game Over menu's options
 bool GummiScreen(Screen* s);
 
 void FrameWork();          // everything we do in a frame (kh1_main.cpp)

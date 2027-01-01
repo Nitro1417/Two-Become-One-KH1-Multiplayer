@@ -109,7 +109,10 @@ Still to see: two PCs, the shared load with a real friend, a long talk, the gumm
 | True HD 3.0, 2D World Art | - | in the user's Downloads only, not seen installed |
 | Open Chest in Battle | same | KSX's 1.0.0.8 is for an old Epic version and writes even when its check fails: not used. Our own script sets the one byte (exe+0x2B5AA3) after checking the code there. Not tried in a fight. |
 
-Both players need the same difficulty and weapon mods once enemies are shared.
+The difficulty is the host's for both; for Critical both need that mod. The launcher gets them (`kh1_mode.py`): the camera, LuaBackend and
+Kairi's face from their makers' GitHub by themselves, by SHA-256; Critical mode and the HD textures from the player's own Nexus download
+(Nexus hands files out after a click only). It puts the textures in `<openkh>/mod/kh1/remastered` as loose files, so the game's own files
+stay as they are. Chests, talks and Trinity Marks during a fight are built in (`OpenInBattle`), and so is the title skip (`SkipLogos`).
 
 ## The safe base (step 1, 2026-12-30)
 
@@ -177,14 +180,15 @@ on the way is owed: paid in the field, unless the player has it or it is on its 
 - Tests: `kh1_title_test` (the rule with lost packets, the pictures; a folder as argument writes them there), `kh1_drops_game`
   (the game's own title code). Seen in two real games: the row's picture, both starting together (0.03 s apart, "1/2" and
   "2/2"), the friend getting the host's difficulty, going back from the wait and from the difficulty.
-- The Critical mode mod keeps Critical as Proud (2) plus a state of its own: the friend gets Proud from the host's Critical, and
-  has to pick Critical themselves.
+- **The host's difficulty counts for both**, in a new game and all the time both play (`TakeDifficulty`, `StartPacket.difficulty`, 0.5 s).
+  The Critical mode mod keeps Critical as Proud (2) plus one byte of its own, which goes along as difficulty 3. `FindCritical` finds that
+  byte by the mod's code, not by a fixed place; a version with other code isn't shared (the log says so). A friend without the mod
+  plays on Proud and is told once. Played between two games 2026-12-31: every level, Critical on and off, the friend changing it.
 
 ## One Game Over for both (built and played 2026-12-31)
 
 `kh1_over.cpp`, the KH2 mod's rules (its game_over.cpp): Continue starts once both have picked it, Circle takes it back until
-both know; Load is the host's, and once the host has loaded a save the friend's own list opens; the friend's Load brings the menu
-back with a note. If the other one plays on, or is gone for 2 s, each picks alone.
+both know; Load is the host's, and once the host has loaded a save the friend's own list opens; the friend has no Load then. If the other one plays on, or is gone for 2 s, each picks alone.
 
 - exe+0x18B9B0 opens the menu, 0x18BA00 is asked each frame until its window (0x2E98EE0) is closed and acts on the row (0x2E98EE4:
   0 Continue = mode 0xC, 1 Load = the save list), 0x18BA60 waits for the list (loaded = mode 0x11). We hold 0x18BA00.
@@ -196,9 +200,10 @@ back with a note. If the other one plays on, or is gone for 2 s, each picks alon
   they take it only if a Continue took theirs back as well (`SceneGifts::Continued`).
 - **A save loaded** from the list: the game doesn't leave the room for it, so `StoryLoaded` says it. What was still owed from
   before is dropped if both load. While the list is open no story is sent or taken: the save is in memory before it is closed.
-- The panel says "Continue (0/2)", "Waiting on <name> to continue (1/2)", "(2/2)". For the friend's Load: "Only <name> can load a save".
+- The option itself says it (`OverText`, text number 0x63): "Continue (0/2)", "Waiting on <name> (1/2)", "Continue (2/2)". The friend's menu
+  has no Load while both are down (`HookRows`). The menu stays open meanwhile: a pressed row sets 0x2E98EF8 to 1, which we take back.
 - Played: both down in the same room and in different ones (menus 0.0 to 0.1 s apart), Continue together with the same EXP and
-  munny after it, the friend's Load refused, the host's Load and then the friend's.
+  munny after it, the host's Load and then the friend's.
 
 ## The story (step 2, 2026-12-30)
 
@@ -241,7 +246,7 @@ back with a note. If the other one plays on, or is gone for 2 s, each picks alon
   with no damage and flag 0x20.
 - **The end:** when theirs has no HP left, the copy gets its own step back and a last hit, again every 10 frames until it
   lands, so the game itself gives EXP and drops. One that is gone in the frame it is beaten is reported dead for 0.5 s more.
-- **EXP** goes to both, in different rooms too (`kExpGift`). Not with EXP Zero on. The game gives none to somebody with 0 HP: what is
+- **EXP** goes to both, in different rooms too (`kExpGift`), the bonus for a parry or a skilled hit as well (`HookAddExp`). Not with EXP Zero on. The game gives none to somebody with 0 HP: what is
   earned while one is knocked out or loading is kept until they are back.
 - **One Donald and Goofy**, those of the game that runs the room. What they heal the other player is sent. Their HP and MP go both ways:
   what the other game's pair gains or spends is passed on (`PassOn`, `TakeForMate`).
@@ -254,9 +259,11 @@ back with a note. If the other one plays on, or is gone for 2 s, each picks alon
 - **They float while they are out** (`kh1_float.cpp`), as Sora does on the Continue screen. That clip is not in his motion set (0xC8, its
   slot there, is a battle stance in play): it is in the game's own `ex00_o011.evm` (a motion set at +0x10, 300 frames, loops). Loaded
   once, and the actor gets a copy of its list (+0x1D4) and slots (+0x1D8) with it in slot 0x140, free in all of Sora's sets. A looping
-  clip never ends the game's "busy" mark, so getting up (0x44) is started by us.
+  clip never ends the game's "busy" mark, so getting up is started by us (`MotionUp`): 0x44 if his set here has it, on flying (0x75) in Neverland, else the plain
+  stance. Most rooms' sets have neither. The last two loop, so the busy mark is taken off as well: in v0.1.0 it stayed, and who had been
+  knocked out could walk but not strike, cast or use items until the next room.
 - **The last hit** when both are out is given only once he lies (not while still falling): before that the first one down got
-  their Game Over 27 s late.
+  their Game Over 27 s late. He doesn't always feel it (once not for 43 s): after two misses `Dies` does what the game does then.
 - **PARTY list** (`kh1_target.cpp`): the other player is the fourth name for Cure and items. The game writes the list anew each
   frame (exe+0x294220) and has room for exactly four actors; the name is the command of somebody who isn't in the party, whose
   text is swapped while it is drawn. Items go through exe+0x2CD780: what they add to the HP and MP of their character is sent.

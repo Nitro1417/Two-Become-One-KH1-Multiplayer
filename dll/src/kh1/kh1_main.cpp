@@ -112,6 +112,21 @@ void WakeReForm() {
     Log("Re:Form mods: started from our folder");
 }
 
+// Chests, talks and Trinity Marks during a fight too. The game offers the command, then takes it back if its battle bit is set:
+// test byte [battle], 1 / je done / mov ecx, 3. With a 0 for that 1 it never does. (KSX's Open Chest in Battle has the idea.)
+void OpenInBattle() {
+    auto* code = reinterpret_cast<std::uint8_t*>(g_exe + 0x2B5A9D);
+    DWORD old;
+    if (code[0] != 0xF6 || code[1] != 0x05 || code[7] != 0x74 || code[8] != 0x3A || code[9] != 0xB9 || code[10] != 3)
+        return Log("chests in a fight: OFF: other code there");
+    if (code[6] && VirtualProtect(code + 6, 1, PAGE_EXECUTE_READWRITE, &old)) {
+        code[6] = 0;
+        VirtualProtect(code + 6, 1, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), code, 16);
+    }
+    Log("chests in a fight: %s", code[6] ? "FAILED" : "on");
+}
+
 // The first faults, so a crash report names a place. The game goes on to handle them (or not) as before.
 LONG CALLBACK LogFault(EXCEPTION_POINTERS* e) {
     static volatile LONG count = 0;
@@ -309,6 +324,7 @@ extern "C" __declspec(dllexport) void OnInit(const wchar_t* modFolder) {
     MenuInit();
     VoiceInit();
     if (!g_solo) DiagInit(), GummiInit();
+    OpenInBattle();
     SaveInit(!g_solo);
     if (g_solo) Log("SOLO_TEST: a copy of you follows, nothing is connected");
     else LinkInit(g_character, host), FightInit(false), CastInit(), LimitInit(), BladeInit(), SummonInit(), DropsInit(), ShopInit(), ConfigInit(), TitleInit(), OverInit(), DownInit(), TargetInit(), GaugeInit(), FaceInit();

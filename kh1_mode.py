@@ -104,6 +104,240 @@ def take_kairi_face(openkh, folders=None):
     return False
 
 
+# --- the other mods for KH1 -------------------------------------------------------------------------------------------
+# What its maker has on GitHub is fetched from there by itself, always the exact file we know (by its SHA-256).
+CAMERA = "KH2_Tracking_Camera.lua"
+FACE_URL = ("https://raw.githubusercontent.com/Napstio/KH1KairiMod-KairiKH1/b0babc8e91fb79473bf6dd004e953f9ae1b02a17/"
+            "remastered/xa_ex_0010.mdls/-a3290.dds")
+FACE_SHA = "2b92faf7f73a871ffcc6ca19279552f9acfc2ab7772dd17d95b63d555eb96177"
+CAMERA_URL = ("https://raw.githubusercontent.com/Camochase/KH2-Style-Camera/6b63f72eb3fed1ce3ef9c956dd182c16ce339792/" + CAMERA)
+CAMERA_SHA = "c791cf67eb75e173a84448b736bf6d26e30cfa68fe991c39fc62f9beb3a694c2"
+LUA_URL = "https://github.com/Sirius902/LuaBackend/releases/download/v1.9.1-hook/DBGHELP.zip"   # runs the camera's script
+LUA_SHA = "61889ff6f7af080d9f65db8c5ded8e3521311999aaa23e2b62d9cf172d818fd0"
+# What only Nexus may hand out, after the player's own click there: the launcher opens the page and takes it out of Downloads.
+# Each: key, name, why, page. `has` and `take` below go by the key.
+NEXUS = [
+    ("critical", "Critical mode", "By Re:Form. Needed if the host plays on Critical; both of you should have it.",
+     "https://www.nexusmods.com/kingdomheartsfinalmix/mods/346?tab=files"),
+    ("hd", "HD textures", "By TieuLink. Only for looks; 320 MB to download, 2 GB on the disk.",
+     "https://www.nexusmods.com/kingdomheartsfinalmix/mods/4?tab=files"),
+]
+REFORM = ("ReFormDifficulty.dll", "Difficulty.ini", "winmm.dll", "ReFormWeaponStats.dll", "WeaponStats.ini", "LICENSE-MinHook.txt")
+REFORM_NEEDS = REFORM[:3]
+HD_MARK = "kh1coop_hd_textures.txt"   # in mod/kh1/remastered: all of them are there
+FIRST_PKG = 919711488                 # the size of the game's own kh1_first.pkg: another one has been patched with textures
+
+
+def _fetch(url, sha):
+    import hashlib
+    import urllib.request
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "TwoBecomeOne-launcher"}), timeout=30) as r:
+        data = r.read(64 << 20)
+    if hashlib.sha256(data).hexdigest() != sha:
+        raise RuntimeError("the download isn't the file it should be")
+    return data
+
+
+def _put(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".part", "wb") as f:
+        f.write(data)
+    os.replace(path + ".part", path)
+
+
+def _kh1_part(toml):
+    """LuaBackend's settings for KH1: the lines from [kh1] to the next game's."""
+    return toml.split("[kh1]", 1)[1].split("\n[", 1)[0] if "[kh1]" in toml else ""
+
+
+def _camera_folder(openkh, game_dir):
+    """Where KH1's scripts are read from, None if the player's own LuaBackend reads none."""
+    ours = os.path.join(openkh, "mod", "kh1", "scripts")
+    try:
+        with open(os.path.join(game_dir, "LuaBackend.toml"), encoding="utf-8") as f:
+            part = _kh1_part(f.read())
+    except OSError:
+        return ours
+    lines = "\n".join(l for l in part.split("\n") if not l.lstrip().startswith("#"))
+    return ours if ours.replace("\\", "/").lower() in lines.replace("\\\\", "/").replace("\\", "/").lower() else None
+
+
+def get_camera(openkh, game_dir):
+    """The KH2-style camera, and LuaBackend for it where there is none. True if something was put in."""
+    folder = _camera_folder(openkh, game_dir)
+    if not folder:
+        return False   # (their own LuaBackend: left as it is)
+    did, lua = False, os.path.join(game_dir, "LuaBackend.dll")
+    script = os.path.join(folder, CAMERA)
+    if not os.path.exists(script):
+        data = _fetch(CAMERA_URL, CAMERA_SHA)
+        _put(script, data)
+        did = True
+    if not os.path.exists(lua):
+        import io
+        with zipfile.ZipFile(io.BytesIO(_fetch(LUA_URL, LUA_SHA))) as z:
+            data = z.read("DBGHELP.dll")
+        toml = os.path.join(game_dir, "LuaBackend.toml")
+        if not os.path.exists(toml):   # KH1 alone: in KH2 and the others it does nothing then
+            _put(toml, ('[kh1]\nscripts = [{ path = "%s", relative = false }]\nexe = "%s"\n'
+                        'game_docs = "My Games/KINGDOM HEARTS HD 1.5+2.5 ReMIX"\n'
+                        % (folder.replace("\\", "/"), GAME_EXE)).encode("utf-8"))
+        _put(lua, data)
+        did = True
+    return did
+
+
+def drop_camera(openkh):
+    """The camera is switched off: our download goes, one the player has changed stays. True if it is gone."""
+    import hashlib
+    script = os.path.join(openkh, "mod", "kh1", "scripts", CAMERA)
+    try:
+        with open(script, "rb") as f:
+            if hashlib.sha256(f.read()).hexdigest() != CAMERA_SHA:
+                return False
+        os.remove(script)
+    except FileNotFoundError:
+        return True
+    return True
+
+
+def get_mods(openkh, game_dir, camera=True):
+    """Everything that comes without a click. ([what was put in], [what went wrong]); nothing here stops co-op."""
+    got, wrong = [], []
+
+    def face():
+        if has_kairi_face(openkh):
+            return False
+        _put(os.path.join(dll_folder(openkh), "kairi.dds"), _fetch(FACE_URL, FACE_SHA))
+        return True
+    steps = [("Kairi's drawn face (Napstio)", face)]
+    if camera:
+        steps.append(("KH2-style camera (camochase)", lambda: get_camera(openkh, game_dir)))
+    for name, step in steps:
+        try:
+            if step():
+                got.append(name)
+        except Exception as e:   # (no internet, GitHub down, a folder that can't be written)
+            wrong.append(f"{name}: {e}")
+    if not camera:
+        try:
+            drop_camera(openkh)
+        except OSError as e:
+            wrong.append(f"the camera couldn't be taken out: {e}")
+    return got, wrong
+
+
+def has_mod(key, openkh, game_dir):
+    if key == "critical":
+        return all(os.path.exists(os.path.join(dll_folder(openkh), f)) for f in REFORM_NEEDS)
+    if os.path.exists(os.path.join(openkh, "mod", "kh1", "remastered", HD_MARK)):
+        return True
+    for lang in ("en", "dt", "fr", "gr", "it", "jp", "mx", "sp"):   # patched into the game's own files
+        try:
+            return os.path.getsize(os.path.join(game_dir, "Image", lang, "kh1_first.pkg")) != FIRST_PKG
+        except OSError:
+            continue
+    return False
+
+
+def _unpack(path, into):
+    """A .zip, .rar or .7z from Nexus. Windows' own tar reads them all."""
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as z:
+            for entry in z.infolist():   # (flat: nothing in these has folders that matter)
+                name = os.path.basename(entry.filename.replace("\\", "/"))
+                if name and not entry.is_dir():
+                    with z.open(entry) as src, open(os.path.join(into, name), "wb") as out:
+                        shutil.copyfileobj(src, out, 1 << 20)
+        return
+    import subprocess
+    tar = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "tar.exe")
+    r = subprocess.run([tar, "-xf", path, "-C", into], capture_output=True, timeout=120,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if r.returncode:
+        raise RuntimeError("Windows couldn't unpack it: unpack it yourself into Downloads")
+
+
+def _take_critical(source, openkh, game_dir, progress):
+    with tempfile.TemporaryDirectory() as tmp:
+        if os.path.isdir(source):
+            tmp = source
+        else:
+            _unpack(source, tmp)
+        found = {f.lower(): os.path.join(top, f) for top, _, files in os.walk(tmp) for f in files}
+        if any(f.lower() not in found for f in REFORM_NEEDS):
+            return False
+        for name in REFORM:   # (its loader in our folder: in the game's folder KH2 would load it too)
+            target = os.path.join(dll_folder(openkh), name)
+            if name.lower() in found and not (name.endswith(".ini") and os.path.exists(target)):
+                with open(found[name.lower()], "rb") as f:
+                    _put(target, f.read())
+    return True
+
+
+def _take_hd(source, openkh, game_dir, progress):
+    """The patch's pictures as loose files: Panacea hands them to the game, whose own files stay as they are."""
+    root = os.path.join(openkh, "mod", "kh1", "remastered")
+    with zipfile.ZipFile(source) as z:
+        patches = [e for e in z.infolist() if e.filename.lower().endswith(".kh1pcpatch")]
+        if not patches:
+            return False
+        with z.open(patches[0]) as inner, zipfile.ZipFile(inner) as patch:
+            files = []
+            for e in patch.infolist():
+                parts = e.filename.replace("\\", "/").split("/")
+                if e.is_dir() or len(parts) < 4 or not parts[0].startswith("kh1_") or parts[1] != "remastered":
+                    continue
+                target = os.path.normpath(os.path.join(root, *parts[2:]))
+                if target.startswith(os.path.normpath(root) + os.sep):
+                    files.append((e, target))
+            if not files:
+                return False
+            need = sum(e.file_size for e, _ in files)
+            os.makedirs(root, exist_ok=True)
+            if shutil.disk_usage(root).free < need + (1 << 30):
+                raise RuntimeError(f"the HD textures need {need / 1e9:.0f} GB and 1 GB to spare on the drive with OpenKH")
+            done = 0
+            for e, target in files:
+                if not os.path.exists(target) or os.path.getsize(target) != e.file_size:   # (another mod's picture stays if it's the same size)
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    with patch.open(e) as src, open(target + ".part", "wb") as out:
+                        shutil.copyfileobj(src, out, 1 << 20)
+                    os.replace(target + ".part", target)
+                done += e.file_size
+                progress(done / need)
+    _put(os.path.join(root, HD_MARK), b"TieuLink's HD textures, put here by the Two Become One launcher")
+    return True
+
+
+_TAKE = {"critical": (("reformdifficulty",), _take_critical), "hd": (("hd textures 3", "texture_hd_kh1", "hd_textures"), _take_hd)}
+_not_it = {}   # downloads that turned out to be something else, as they were
+
+
+def take_mod(key, openkh, game_dir, folders=None, progress=lambda f: None):
+    """Puts one of NEXUS in, out of the player's own download. True if it is in now, False if there is no download yet."""
+    words, take = _TAKE[key]
+    for folder in folders or (downloads(), HERE):
+        try:
+            names = [n for n in os.listdir(folder) if any(w in n.lower() for w in words)
+                     and (n.lower().endswith((".zip", ".rar", ".7z")) or key == "critical" and os.path.isdir(os.path.join(folder, n)))]
+        except OSError:
+            continue
+        for name in sorted(names, key=lambda n: -os.path.getmtime(os.path.join(folder, n))):
+            path = os.path.join(folder, name)
+            now = os.stat(path)
+            now = (now.st_size, now.st_mtime_ns)
+            if _not_it.get(path) == now:
+                continue
+            try:
+                if take(path, openkh, game_dir, progress):
+                    return True
+            except (zipfile.BadZipFile, EOFError, NotImplementedError, zipfile.zlib.error):
+                pass   # half downloaded, or another kind of file
+            _not_it[path] = now
+    return False
+
+
 def install(openkh):
     if not os.path.exists(DLL):
         raise RuntimeError("The KH1 co-op files are missing: press INSTALL")

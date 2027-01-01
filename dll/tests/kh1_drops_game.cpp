@@ -773,14 +773,25 @@ void GameOver() {
         const OverPacket p {kOverMagic, kVersion, static_cast<std::uint8_t>(state), static_cast<std::uint8_t>(loads)};
         return OverHeard(&p, sizeof(p));
     };
-    const auto says = [&] { Screen s; return OverScreen(&s) ? std::wstring(s.title) : std::wstring(); };
+    const auto says = [&](const char* words) {  // null: the game's own
+        std::uint8_t want[64];
+        const std::uint8_t* is = OverText(kContinueWord);
+        if (!words || !is) return !words && !is;
+        return GameText(words, want, sizeof(want)), !std::strcmp(reinterpret_cast<const char*>(is[0] == 0x0C ? is + 2 : is), reinterpret_cast<const char*>(want));
+    };
+    const auto step = [&] {  // a frame, and the window's closing if it goes on with it
+        const std::uint32_t done = run(kOverMenu);
+        if (!u32(kOverWindow) || !u32(kOverClosing)) return done;
+        u32(kOverWindow) = 0;
+        return run(kOverMenu);
+    };
     const auto menu = [&](bool host) {  // up, nothing pressed yet
         g_host = host, g_age = 20, u32(kPressed) = 0, frame(standing), hear(3, 0), frame(lying);
         reinterpret_cast<void (*)()>(g_exe + kOverOpen.at)();
         g_mode = g_lists = g_overMenus = 0;
         return run(kOverMenu);
     };
-    const auto press = [&](int row) { u32(kOverAnswer) = row, u32(kOverWindow) = 0; return run(kOverMenu); };
+    const auto press = [&](int row) { u32(kOverAnswer) = row, u32(kOverClosing) = 1; return step(); };
 
     Expect(CoopOn(), "co-op is on");
     Expect(menu(true) == 0 && press(0) == 4 && g_mode == 0xC, "the other one plays on: Continue at once, the game's own", g_mode);
@@ -788,27 +799,28 @@ void GameOver() {
     Expect(press(1) == 4 && g_lists == 1 && !g_mode, "and the friend may load", g_lists);
 
     menu(true), hear(0, 0);
-    Expect(says() == L"Continue (0/2)" && press(0) == 0 && !g_mode && says() == L"Waiting on Riku to continue (1/2)" && frame(lying) == 1, "both down: Continue waits", g_mode);
+    Expect(says("Continue (0/2)") && press(0) == 0 && u32(kOverWindow) && !u32(kOverClosing) && !g_mode && says("Waiting on Riku (1/2)") && frame(lying) == 1, "both down: Continue waits, in the open menu", g_mode);
     u32(kPressed) = 0x2000;
-    Expect(run(kOverMenu) == 4 && g_overMenus == 1 && u32(kOverWindow) == 1 && frame(lying) == 0, "Circle: the menu again", g_overMenus);
+    Expect(step() == 0 && u32(kOverWindow) == 1 && says("Continue (0/2)") && frame(lying) == 0, "Circle: taken back", g_overMenus);
     u32(kPressed) = 0, hear(1, 0);
-    Expect(says().find(L"wants to continue") != std::wstring::npos, "they have picked it: it says so");
+    Expect(says("Continue (1/2)"), "they have picked it: it says so");
     Expect(press(0) == 0 && frame(lying) == 2, "we as well: they have to know", g_mode);
     u32(kPressed) = 0x2000;
-    Expect(run(kOverMenu) == 0 && g_overMenus == 1, "no way back now", g_overMenus);
+    Expect(step() == 0 && says("Waiting on Riku (1/2)") && frame(lying) == 2, "no way back now", g_overMenus);
     u32(kPressed) = 0, hear(2, 0);
-    Expect(run(kOverMenu) == 0 && !g_mode && says() == L"Continue (2/2)", "both have picked it: it says so for a moment", g_mode);
+    Expect(step() == 0 && !g_mode && says("Continue (2/2)"), "both have picked it: it says so for a moment", g_mode);
     Sleep(800);
-    Expect(run(kOverMenu) == 4 && g_mode == 0xC && says().empty(), "both on again", g_mode);
+    u32(kOverAnswer) = 1;  // (the row they stand on)
+    Expect(step() == 4 && g_mode == 0xC && !g_lists && says(nullptr), "both on again, whatever row is chosen", g_mode);
     Expect(frame(standing) == 3, "which the other game hears", 0);
 
     menu(true), hear(0, 0), press(0), hear(3, 0);
-    Expect(run(kOverMenu) == 4 && g_mode == 0xC, "they went on already", g_mode);
+    Expect(step() == 4 && g_mode == 0xC, "they went on already", g_mode);
     menu(true), hear(0, 0), press(0), g_age = 3000;
-    Expect(run(kOverMenu) == 4 && g_mode == 0xC, "they are gone: alone", g_mode);
+    Expect(step() == 4 && g_mode == 0xC, "they are gone: alone", g_mode);
 
     menu(false), hear(0, 0);
-    Expect(press(1) == 4 && !g_lists && g_overMenus == 1 && says().find(L"Only Riku can load") != std::wstring::npos, "both down: the friend can't load", g_lists);
+    Expect(press(1) == 0 && !g_lists && u32(kOverWindow) && says("Continue (0/2)"), "both down: the friend can't load", g_lists);
     const int owed = g_forgot;
     hear(0, 1);
     Expect(g_forgot == owed + 1, "the host has loaded: what was owed from before is dropped", g_forgot - owed);
@@ -816,9 +828,9 @@ void GameOver() {
     u32(kOverWindow) = 0;
     Expect(run(kOverMenu) == 4 && g_lists == 1 && !g_mode, "and our list opens", g_lists);
     hear(3, 1), u32(kMenuWindow) = 0, u32(kListLoaded) = 0;
-    Expect(run(kOverList) == 4 && g_overMenus == 2 && press(0) == 4 && g_mode == 0xC, "closed without a save: the menu, and free to pick", g_mode);
+    Expect(run(kOverList) == 4 && g_overMenus == 1 && press(0) == 4 && g_mode == 0xC, "closed without a save: the menu, and free to pick", g_mode);
     menu(false), hear(0, 0), press(0), hear(0, 1);
-    Expect(run(kOverMenu) == 4 && g_lists == 1 && !g_mode, "a held Continue makes way for it too", g_lists);
+    Expect(step() == 4 && g_lists == 1 && !g_mode, "a held Continue makes way for it too", g_lists);
     frame(standing), hear(3, 2), menu(false);
     Expect(run(kOverMenu) == 0 && !u32(kOverClosing), "a save loaded while we were playing is nothing to us", u32(kOverClosing));
 

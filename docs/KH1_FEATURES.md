@@ -50,7 +50,7 @@ State: `seen` = works in the real game (solo test); `done` = built, not yet seen
 | 0 HP = down: up after 30 s or 6 s after the fight, with 26% HP; at once with a Cure or an item | downed | works between two real games on one PC 2026-12-31, in any room; floating as on the Continue screen |
 | Boss fights: no timer, someone has to heal you | downed | done |
 | Continue keeps what came from the other player, and a scene gone through again gives nobody anything twice; a loaded save takes nothing over from before | game_over, story_sync | works between two real games on one PC 2026-12-31 (kh1_over.cpp) |
-| Both down = Game Over; Continue needs both ("1/2"), Load is the host's and opens the friend's list too; alone there = own pick | game_over | works between two real games on one PC 2026-12-31 (kh1_over.cpp) |
+| Both down = Game Over; Continue needs both, the count is in the option itself ("Continue (1/2)"); Load is the host's alone (the friend's menu has no Load) and opens the friend's list too; alone there = own pick | game_over | works between two real games on one PC 2026-12-31 (kh1_over.cpp) |
 | Mickey's rescue | mickey_sync | KH1 has none |
 | Enemy HP in the game's settings menu: Normal, x2, x3; the host's choice counts for both | coop_menus | works between two real games on one PC 2026-12-31 (kh1_config.cpp) |
 
@@ -65,7 +65,7 @@ State: `seen` = works in the real game (solo test); `done` = built, not yet seen
 | Drops either player picks up go to both (KH1: user's rule) | savesync.py (classic mode) | works between two real games on one PC 2026-12-31: enemies' items, pots; what rooms' scripts drop: tested on the game's code only |
 | Each player's own: level, equipment, abilities, and what they buy, sell or make | story_sync, savesync.py | as the game is |
 | "Buy 4 Partner" in the shop: you pay, they get it | coop_menus | works between two real games on one PC 2026-12-31: the partner's name in the shop's "who is it for" list |
-| NEW GAME > Co-op: starts for both once both said Yes ("1/2"), with the host's difficulty | new_game_menu | works between two real games on one PC 2026-12-31 (kh1_title.cpp) |
+| NEW GAME > Co-op: starts for both once both said Yes ("1/2"), with the host's difficulty; the host's difficulty (Critical mod too) counts for both the whole time | new_game_menu | works between two real games on one PC 2026-12-31 (kh1_title.cpp) |
 | LOAD (CO-OP) on the title screen; co-op saves are a file of their own | title_menu, coop_save | works between two real games on one PC 2026-12-31 |
 | Solo saves can't be written while co-op is on | save_guard | works against a stand-in friend 2026-12-30 |
 

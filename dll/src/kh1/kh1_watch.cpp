@@ -51,7 +51,7 @@ int Ask(std::uint32_t nowMs, Screen* s, const wchar_t* title, const wchar_t* lin
 }  // namespace
 
 void WatchFrame(std::uint32_t nowMs) {
-    if (Screen s; TitleScreen(&s) || OverScreen(&s)) return ScreenShow(s);
+    if (Screen s; TitleScreen(&s)) return ScreenShow(s);
     if (!CoopOn()) {
         g_watch = LinkWatch {};
         PauseHold(false);
