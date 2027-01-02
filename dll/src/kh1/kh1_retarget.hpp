@@ -215,6 +215,26 @@ public:
         for (int i = 0; i < Count(); ++i) out[i].m[3][1] += shift;
     }
 
+    // Where `sora`'s joint would be turned if it had turned as far from its rest as `body`'s has: how he holds a thing in that hand.
+    Matrix HandAs(const Matrix* body, int joint, int soraJoint) const {
+        const Matrix now = Plain(body[joint]), rest = Plain(rest_[joint]), his = Plain(soraRest_[soraJoint]);
+        Matrix turn {}, r {};
+        for (int i = 0; i < 3; ++i)
+            for (int k = 0; k < 3; ++k) turn.m[i][k] = rest.m[0][i] * now.m[0][k] + rest.m[1][i] * now.m[1][k] + rest.m[2][i] * now.m[2][k];
+        for (int i = 0; i < 3; ++i)
+            for (int k = 0; k < 3; ++k) r.m[i][k] = his.m[i][0] * turn.m[0][k] + his.m[i][1] * turn.m[1][k] + his.m[i][2] * turn.m[2][k];
+        return r;
+    }
+    // Out of `from`'s turn into `to`'s: what hangs on a hand that is somewhere else than it was.
+    static Matrix Onto(const Matrix& from, const Matrix& to) {
+        const Matrix a = Plain(from), b = Plain(to);
+        Matrix r {};
+        for (int i = 0; i < 3; ++i)
+            for (int k = 0; k < 3; ++k) r.m[i][k] = a.m[0][i] * b.m[0][k] + a.m[1][i] * b.m[1][k] + a.m[2][i] * b.m[2][k];
+        r.m[3][3] = 1;
+        return r;
+    }
+
 private:
     // How far this joint of his has turned from his rest, without any scale.
     Matrix TurnOf(const Matrix* sora, int joint) const {

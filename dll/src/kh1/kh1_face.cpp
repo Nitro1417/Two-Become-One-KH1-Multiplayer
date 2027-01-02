@@ -37,22 +37,9 @@ std::uint32_t g_hurtAt = 0;
 bool g_hurt = false;
 
 DWORD WINAPI ReadThem(void*) {
-    wchar_t exe[MAX_PATH];
-    const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    if (!n || n >= MAX_PATH) return 0;
-    std::wstring images(exe);
-    images = images.substr(0, images.find_last_of(L'\\') + 1) + L"Image\\";
-    WIN32_FIND_DATAW found;
-    const HANDLE find = FindFirstFileW((images + L"*").c_str(), &found);
-    if (find != INVALID_HANDLE_VALUE) {
-        do {  // Steam: dt; Epic: the language
-            const std::wstring hed = images + found.cFileName + L"\\Recom.hed";
-            if (found.cFileName[0] == L'.' || GetFileAttributesW(hed.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-            g_strips[0] = faces::Riku(hed);
-            g_strips[1] = faces::Kairi(hed);
-            break;
-        } while (FindNextFileW(find, &found));
-        FindClose(find);
+    if (const std::wstring hed = RecomPackage(); !hed.empty()) {
+        g_strips[0] = faces::Riku(hed);
+        g_strips[1] = faces::Kairi(hed);
     }
     HMODULE self = nullptr;
     wchar_t dll[MAX_PATH];
@@ -131,6 +118,23 @@ void __fastcall HookDrawFace(std::uintptr_t actor, int frame, int* at, float alp
 }
 
 }  // namespace
+
+std::wstring RecomPackage() {
+    wchar_t exe[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(reinterpret_cast<HMODULE>(Exe()), exe, MAX_PATH);
+    if (!n || n >= MAX_PATH) return {};
+    std::wstring images(exe), hed;
+    images = images.substr(0, images.find_last_of(L'\\') + 1) + L"Image\\";
+    WIN32_FIND_DATAW found;
+    const HANDLE find = FindFirstFileW((images + L"*").c_str(), &found);
+    if (find == INVALID_HANDLE_VALUE) return {};
+    do {  // Steam: dt; Epic: the language
+        hed = images + found.cFileName + L"\\Recom.hed";
+        if (found.cFileName[0] == L'.' || GetFileAttributesW(hed.c_str()) == INVALID_FILE_ATTRIBUTES) hed.clear();
+    } while (hed.empty() && FindNextFileW(find, &found));
+    FindClose(find);
+    return hed;
+}
 
 void FaceInit() {
     g_on = Hook(kDrawFace, reinterpret_cast<void*>(&HookDrawFace), reinterpret_cast<void**>(&g_draw));

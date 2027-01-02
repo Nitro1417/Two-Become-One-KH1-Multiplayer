@@ -101,9 +101,9 @@ def main(a):
     if a[0] == "start":
         first = os.path.join(os.environ.get("KH1_BG_WITH", ""), "state.json")
         ours = json.load(open(first))["pid"] if os.path.exists(first) else None
-        # KH1_BG_BESIDE_KH2=1: the user said yes to KH1 tests while they play KH2 (2026-12-31). Any other open game still stops it.
-        beside = "KINGDOM HEARTS II FINAL MIX.exe" if os.environ.get("KH1_BG_BESIDE_KH2") == "1" else None
-        busy = [n for p, n in running().items() if p != ours and n != beside and (n.upper().startswith("KINGDOM HEARTS") or n == "RocketLeague.exe")]
+        # KH1_BG_BESIDE_KH2=1: the user said yes to KH1 tests while they play KH2 (2026-12-31), and beside Re:Chain of Memories (2027-01-02). Any other open game still stops it.
+        beside = ("KINGDOM HEARTS II FINAL MIX.exe", "KINGDOM HEARTS Re_Chain of Memories.exe") if os.environ.get("KH1_BG_BESIDE_KH2") == "1" else ()
+        busy = [n for p, n in running().items() if p != ours and n not in beside and (n.upper().startswith("KINGDOM HEARTS") or n == "RocketLeague.exe")]
         if busy:
             raise SystemExit("not starting, already open: " + ", ".join(busy))
         before = u32.GetForegroundWindow()

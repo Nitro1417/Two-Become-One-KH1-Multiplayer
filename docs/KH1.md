@@ -780,6 +780,41 @@ rest in the same T-pose with hips, spine, legs, arms, hands and fingers in the s
 Riku 227 (79), Kairi 221 (74). Hair, skirt and Riku's clothes have no partner on Sora and must follow their parent joint or
 keep their own motion. Limb lengths differ (upper arm: Sora 19, Riku 24, Kairi 18), so turn joints, don't move them.
 
+## Riku's own moves (built, seen in the real game 2027-01-02)
+
+Riku used to move like Sora. Now his common moves are his own, read from the player's own *Re:Chain of Memories*
+(`PL0101.ANN` and `PL0101.MDL` in `Recom.pkg`, the same package his faces come from). Nothing of it ships with the mod.
+Without that package, or with `RIKU_MOVES=0` in the ini, he moves as before.
+
+Why it fits: Re:CoM's Riku rests in the same pose as KH1's (metres there, centimetres here), so a clip needs no bending. A joint is
+`rest_kh1 * (inverse(rest_recom) * now_recom)`. KH1 Sora's motions are also Re:CoM Sora's clips at twice the frame rate, and Re:CoM's
+action tables list Sora's and Riku's clips row by row. So: KH1 motion -> Re:CoM Sora clip (matched by pose) -> Riku's clip in that row.
+
+- `kh1_riku.hpp`: the table `kMoves` (motion slot, variant, clip, loops), reading the files, baking, blending. Needs no game.
+- `kh1_riku.cpp`: finds the files, bakes in a thread, and is asked once for every drawn Riku.
+- One-shot moves follow Sora's share of the motion, so a hit lands when Sora's would; loops run at their own pace. 100 ms blend.
+- His own: standing, walking, running, jumping, falling, landing, the combo, the roll, some hits, being down.
+- Still Sora's, bent onto his body: ladders, hanging, magic, guard, finishers from abilities, swimming, flying, other hits, scenes.
+- Matched by length and table row only, not by pose: running, High Jump; the plain-hands walk matched loosely.
+
+Skeleton: +0x0F0 is where he stands, +0x130 the base matrix, whose place already has the motion's own travel (+0x100) taken off.
+Use the place at +0x0F0 with the base's turn, otherwise he slides backwards in attacks. Joints without skin in the draw queue are junk.
+
+The trail of a swing (exe+0x33A430 makes it, 0x33AF90 adds to it each frame) asks 0x29EB20 where the weapon's hilt and tip are. For
+its four questions (`kTrailAsks`) `HookWhere` carries the answer from Sora's hand over to Riku's, as he was last drawn. Everything
+else that asks, hits among it, gets the game's own answer: what a swing reaches is still Sora's.
+
+Seen between two games on one PC (on v0.2.9, Destiny Islands and Traverse Town): standing, running, jumping, landing, the ground combo and
+an air attack, his battle stance, sword and trail; the combo in a real fight (Guard Armor), the roll (a handspring), a room change in
+mid-swing, both down and Continue. Not seen yet: being hit from close by, Atlantica and Halloween Town, two PCs.
+On the other player's screen: the game makes trails for party members only, so `TrailFrame` (kh1_partner.cpp) makes it for the shown
+figure. It starts when its motion sets `kSaysTrail` in `kMotionSays` and fades when that goes off, with the effects of the Keyblade
+that figure holds (`BladeEffects`). Nothing is sent for it (kh1_limit.cpp only names effects made in a limit or in an enemy's own step).
+Seen both ways between two games on one PC 2027-01-02, on the ground and in the air, with the Kingdom Key, Jungle King and Three Wishes; not seen in a limit.
+
+Tests: `kh1_riku_test <Recom.hed> <xa_ex_1560.mdls>`; the harness plays any motions with `KH1_SLOTS=<hex,...>` and prints the
+skeleton's fields with `KH1_SKEL=1`.
+
 ## HD textures
 
 The user's HD textures (TieuLink's) are patched into the game's own packages with KHPCPatchManager, not an OpenKH mod. On

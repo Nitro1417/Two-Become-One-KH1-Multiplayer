@@ -183,7 +183,7 @@ inline void Unlock(Bytes& d, const std::uint8_t (&seed)[16]) {
     for (std::size_t i = 0; i < d.size() && i < 0x100; ++i) d[i] ^= pad[i % 16];
 }
 
-// An HD file kept beside one of the package's. `key` = MD5 of that one's name. Empty = not there.
+// An HD file kept beside one of the package's, or that one itself (no `asset`). `key` = MD5 of its name. Empty = not there.
 inline Bytes FromPackage(const std::wstring& hed, const std::uint8_t (&key)[16], const char* asset) {
     struct File {
         FILE* f = nullptr;
@@ -207,6 +207,13 @@ inline Bytes FromPackage(const std::wstring& hed, const std::uint8_t (&key)[16],
         std::int32_t at, flags, size, packed;
     };
     std::vector<Head> heads(h[1]);
+    if (!asset) {
+        const std::int32_t n = h[2] >= 0 ? h[2] : h[0];
+        Bytes d(n > 0x4000000 || h[0] > 0x4000000 ? 0 : n);
+        if (d.empty() || (!heads.empty() && !pkg.Skip(static_cast<std::int64_t>(heads.size() * sizeof(Head)), SEEK_CUR)) || !pkg.Get(d.data(), d.size())) return {};
+        if (h[2] > -2) Unlock(d, seed);
+        return h[2] > -1 ? Inflate::Do(d, h[0]) : d;
+    }
     if (heads.empty() || !pkg.Get(heads.data(), heads.size() * sizeof(Head))) return {};
     auto stored = [](std::int32_t size, std::int32_t packed) { return packed >= 0 ? packed : size; };
     auto even = [](std::int64_t n) { return (n + 15) & ~std::int64_t {15}; };

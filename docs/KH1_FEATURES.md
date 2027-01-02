@@ -14,6 +14,7 @@ State: `seen` = works in the real game (solo test); `done` = built, not yet seen
 | Loading into the same room together: both leave the black screen at once (5 s at most) | load_barrier | done |
 | A black wait says why: "Waiting for <name> to load in / to finish the scene / to come here too" | wait_screen | all three built; "come here too" (end of the Dive) not seen yet |
 | The two players are set a step apart after a load, so they don't push each other | spawn_step | works against a stand-in friend 2026-12-30 |
+| (KH1 only) Riku moves with his own animations | - | works between two real games on one PC 2027-01-02 (kh1_riku.cpp): stance, run, jump, combo, trail; roll, hits and other Keyblades not seen yet |
 | Names and notices in the game: joined, left, went down, at a story event | notices | built: joined, left, story event seen; "is down" and "Knocked out" with the other player's name played 2026-12-31 (against a boss it also says to heal them: that line not yet seen) |
 | Smooth movement of the other player | avatar_link, puppet | seen |
 | The other player's own weapon, in this world's look | copy_blade | done and played 2026-12-31 (kh1_blade.cpp) |

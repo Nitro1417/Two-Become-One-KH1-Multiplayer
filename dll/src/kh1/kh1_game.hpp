@@ -92,6 +92,8 @@ constexpr int kVelocity = 0x3C0;   // float x, y, z and three more
 // by the file's first offset, +4) holds handles once it is made ready.
 constexpr int kSkeleton = 0x15C;                  // of an actor, u32: handle
 constexpr int kSkeletonSize = 0x200;
+constexpr int kSkelPlace = 0x0F0;                  // float x, y, z: where it stands
+constexpr int kSkelBase = 0x130;                   // a 4x4 its joints go through: its y goes up, the room's down; its place is kSkelPlace less the way the motion has gone
 constexpr int kSkelMatrices = 0x1B4;              // u32: handle of one 4x4 a joint, in the room
 constexpr int kSkelParts = 0x1D0;                 // +0 points here: model, shadow model, two more, the MOBJ
 constexpr int kObjTextures = 0x08, kObjModel = 0x20, kObjExtra = 0x28, kObjShadow = 0x30;  // u32 handles
@@ -116,6 +118,7 @@ constexpr Function kLendSet {0x29E850, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89
 constexpr Function kGiveBack {0x29F780, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0xF6, 0x81, 0x60, 0x01, 0x00, 0x00}, "give motions back"};
 constexpr int kLendable = 0x1DC;       // of an actor: handle of the sets he can lend, a table of offsets: his own, then one per character
 constexpr int kMotionFlags = 0x160;    // u32
+constexpr int kMotionFrames = 4;       // of a motion: u32, how long it is, 60 a second
 constexpr std::uint32_t kMotionsLent = 0x20;
 constexpr std::uint32_t kMustEnd = 0x1000000;  // with a motion's number
 constexpr Function kFindRecord {0x287B40, {0x8B, 0xC1, 0xC1, 0xE8, 0x10, 0x44, 0x0F, 0xB6, 0xC0, 0x41, 0x8B, 0xC0}, "find record"};
@@ -355,6 +358,10 @@ constexpr Function kCast {0x28F140, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0
 constexpr Function kMove {0x28F0A0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "an enemy begins something"};  // (actor, which of its scripts, target, two more)
 constexpr std::uint32_t kSummoned = 7;               // the upper half of an actor's id: Genie, Simba...
 constexpr int kMoves = 0x13C;                        // of an actor: handle of its scripts, a count and as many offsets
+// The trail of a swing (exe+0x2C1F20): while the motion says so, the fighter's weapon makes this effect. All of Sora's attacks that have one say 5.
+constexpr int kMotionSays = 0x1CC, kFighterWeapon = 0x18, kTrail = 5;  // of an actor, u32; of its fighter record: pointer to the weapon's effects
+constexpr std::uint32_t kSaysTrail = 0x800000;
+constexpr int kFighterOf = 0x14C;                     // of an actor: handle of that record, as the weapon's code reads it
 constexpr int kFighter = 0x148, kFighterSize = 0x190;  // of an actor: handle of what only the party has
 constexpr Function kEffectOn {0x2ADC20, {0x48, 0x89, 0x6C, 0x24, 0x18, 0x57, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83}, "effect on somebody"};  // (effects, which, actor, how, from): 0 = none
 constexpr std::uintptr_t kSpellFiles = 0x2D22B80, kSizes = 0x528780;  // 0x38 bytes a spell: +0 its level, 0 = not loaded; a float a character
@@ -432,6 +439,8 @@ constexpr std::uintptr_t kFoundStep = 0x284D940, kFoundItem = 0x284D948, kFoundB
 constexpr Function kDrawFound {0x273730, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "draw the found line"};  // (more wait)
 constexpr Function kPickupSound {0x2955E0, {0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x49, 0x8B}, "pickup sound"};  // (which, 0, where)
 constexpr Function kHandsAt {0x29EB20, {0x40, 0x53, 0x55, 0x57, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00, 0x0F}, "where a joint is"};
+// Where a swing's trail (0x33A430, 0x33AF90) asks that for its two ends, the weapon's hilt and tip: the places it comes back to.
+constexpr std::uintptr_t kTrailAsks[] = {0x33A529, 0x33A53D, 0x33B820, 0x33B835};
 constexpr Function kUnit {0x2A93D0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x0F, 0x10, 0x02, 0x48, 0x8B, 0xD9}, "unit vector"};  // its length comes fourth
 constexpr Function kRandom {0x1E0EB0, {0xE9, 0x7B, 0xAB, 0x13, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC}, "random"};
 constexpr Function kFadeAway {0x297E60, {0xF3, 0x0F, 0x10, 0x05, 0xB8, 0x79, 0x19, 0x00, 0x83, 0x09, 0x18, 0xF3}, "fade away"};  // (actor, frames)

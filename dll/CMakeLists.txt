@@ -23,7 +23,7 @@ add_library(minhook_lib STATIC
 target_include_directories(minhook_lib PUBLIC ${minhook_SOURCE_DIR}/include)
 
 # src/dll holds what came from the KH2 mod (join-code check, Steam connection): copies of our own, changed here only.
-add_library(kh1coop SHARED src/kh1/kh1_main.cpp src/kh1/kh1_link.cpp src/kh1/kh1_partner.cpp
+add_library(kh1coop SHARED src/kh1/kh1_main.cpp src/kh1/kh1_link.cpp src/kh1/kh1_partner.cpp src/kh1/kh1_riku.cpp
     src/kh1/kh1_roam.cpp src/kh1/kh1_save.cpp src/kh1/kh1_pause.cpp src/kh1/kh1_story.cpp src/kh1/kh1_fight.cpp src/kh1/kh1_cast.cpp src/kh1/kh1_limit.cpp src/kh1/kh1_summon.cpp src/kh1/kh1_drops.cpp src/kh1/kh1_shop.cpp src/kh1/kh1_config.cpp src/kh1/kh1_title.cpp src/kh1/kh1_over.cpp src/kh1/kh1_down.cpp src/kh1/kh1_float.cpp src/kh1/kh1_grab.cpp src/kh1/kh1_prey.cpp src/kh1/kh1_tag.cpp src/kh1/kh1_menu.cpp src/kh1/kh1_sound.cpp src/kh1/kh1_voice.cpp src/kh1/kh1_gummi.cpp src/kh1/kh1_blade.cpp src/kh1/kh1_gear.cpp src/kh1/kh1_target.cpp src/kh1/kh1_gauge.cpp src/kh1/kh1_face.cpp src/kh1/kh1_steam.cpp src/kh1/kh1_diag.cpp
     src/kh1/kh1_watch.cpp src/kh1/kh1_screen.cpp src/kh1/kh1_background.cpp src/dll/steam_link.cpp)
 target_link_libraries(kh1coop PRIVATE ws2_32 bcrypt minhook_lib)
@@ -46,6 +46,9 @@ add_executable(kh1_drops_test tests/kh1_drops_test.cpp)
 add_executable(kh1_face_test tests/kh1_face_test.cpp)
 target_compile_options(kh1_face_test PRIVATE /W4 /permissive-)
 target_compile_definitions(kh1_face_test PRIVATE NOMINMAX)
+add_executable(kh1_riku_test tests/kh1_riku_test.cpp)
+target_compile_options(kh1_riku_test PRIVATE /W4 /permissive-)
+target_compile_definitions(kh1_riku_test PRIVATE NOMINMAX)
 add_executable(kh1_title_test tests/kh1_title_test.cpp)
 target_compile_options(kh1_title_test PRIVATE /W4 /permissive-)
 target_compile_definitions(kh1_title_test PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)

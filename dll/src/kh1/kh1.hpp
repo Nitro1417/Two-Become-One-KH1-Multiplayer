@@ -3,6 +3,7 @@
 // kh1_partner.cpp shows the other player; kh1_roam.cpp is F6, waiting for each other on loads and the messages.
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 #include "kh1_game.hpp"
 #include "kh1_proto.hpp"
@@ -104,6 +105,8 @@ bool GearHeard(const void* data, int len);
 bool BladeInit();
 std::uint8_t BladeOurs();         // which Keyblade our player wears, from 1; 0 = none (kh1_blade.cpp)
 void BladeFrame(std::uint8_t theirs, std::uint32_t room, std::uint32_t nowMs);
+std::uintptr_t BladeEffects();    // and what makes its trail
+void TrailEnd();                  // (kh1_partner.cpp) the trail of their swing is taken away
 std::uintptr_t BladeTheirs();     // its mesh once it is loaded, 0 = the same as ours or not there
 bool Holds();                    // our player has the Keyblade out
 // A second character shown the same way, for kh1_summon.cpp: its files' and its record's places in our memory.
@@ -228,6 +231,14 @@ std::uint32_t FaceAway(Character who);  // handle of their picture while they ar
 void SaveInit(bool coop);  // the co-op save file instead of the player's own (kh1_save.cpp)
 void SaveFrame();
 bool SaveUse(bool coop);     // on the title screen: from now on these; false = the co-op ones can't be used
+
+struct Matrix;
+struct FileJoint;
+namespace riku { class Figure; }
+std::wstring RecomPackage();                        // its .hed among the player's own files, or nothing
+void RikuInit();                                    // his own moves, out of Re:Chain of Memories (kh1_riku.cpp)
+void RikuBody(const FileJoint* joints, int count);  // his body is here
+bool RikuPose(riku::Figure* figure, std::uintptr_t actor, std::uintptr_t skeleton, Matrix* joints);  // his own move instead of Sora's pose; false: left as it was
 
 struct Screen;
 bool CoopOn();             // false: LOAD or a single player game was picked, everything is as without us

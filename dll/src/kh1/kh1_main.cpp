@@ -322,6 +322,7 @@ extern "C" __declspec(dllexport) void OnInit(const wchar_t* modFolder) {
     AchievementsInit();
     g_partner = PartnerInit();
     if (!g_partner) Log("partner: OFF: the other player can't be shown");
+    else RikuInit();
     RoamInit(g_solo != 0);
     PauseInit();
     StoryInit(g_solo != 0);

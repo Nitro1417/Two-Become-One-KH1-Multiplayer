@@ -2,6 +2,7 @@
 // runs, so no window, no Steam, no input), a Sora is put in its actor table, and the game's file loader is answered from
 // a folder of extracted files. The functions the DLL hooks and calls are the game's own.
 //   kh1_harness.exe <KINGDOM HEARTS FINAL MIX.exe> <kh1coop.dll> <folder with .mdls/.mset> <seconds> [x]
+// With KH1_SLOTS=<hex,hex,...> Sora plays those motions, two seconds each, instead of standing, running and hitting.
 // With KH1_ROAM=host or friend (two of them, linked): F6, loading together and the messages instead of the character.
 // kh1coop.ini next to this program sets the DLL up, as next to the game. Exit 0 = the partner stood there and moved.
 #define _CRT_SECURE_NO_WARNINGS
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <deque>
 #include <string>
+#include <vector>
 
 #include "../src/kh1/kh1_game.hpp"
 
@@ -356,23 +358,27 @@ int main(int argc, char** argv) {
     std::uint32_t lastSlot = ~0u, lastPlayed = ~0u;
     std::uint32_t lastMotion = ~0u;
     bool was = false;
+    std::vector<std::uint32_t> script;
+    if (const char* list = std::getenv("KH1_SLOTS"))
+        for (char* at = const_cast<char*>(list); *at; at += *at == ',') script.push_back(std::strtoul(at, &at, 16));
     for (int i = 0; i < frames; ++i) {
         const float t = static_cast<float>(i) / 60.0f;
         At<float>(sora + kPos) = x + 200.0f * std::sin(t);
         At<float>(sora + kPos + 8) = 200.0f * std::cos(t);
         At<float>(sora + kYaw) = std::remainder(t, 6.2831853f);
         At<std::uint32_t>(sora + kMotion) = i / 60 % 3 == 2 ? 0xC8 : i / 60 % 3 * 2;  // stand, run, attack
+        if (!script.empty()) At<std::uint32_t>(sora + kMotion) = script[i / 120 % script.size()];
         At<float>(sora + kMotionTime) = static_cast<float>(i % 60);
         // In battle stance from the attack until half a second into standing again.
         const bool battle = i % 180 >= 120 || i % 180 < 30;
         if (At<std::uint32_t>(sora + kStatus) & 1)
             At<std::uint32_t>(sora + kStatus) = (At<std::uint32_t>(sora + kStatus) & ~kBattleBit) | (battle ? kBattleBit : 0);
-        if (i == frames / 2) {  // the room closes and another opens: the table is wiped by the game's own code
+        if (i == frames / 2 && script.empty()) {  // the room closes and another opens: the table is wiped by the game's own code
             At<std::uintptr_t>(g_exe + kSoraActor) = 0;
             game(0x291F40);
             At<std::uint32_t>(g_exe + kRoom) = 3;
         }
-        if (i == frames / 2 + 30) {
+        if (i == frames / 2 + 30 && script.empty()) {
             At<std::uint32_t>(sora + kStatus) = 1;
             At<std::uintptr_t>(g_exe + kSoraActor) = sora;
         }
@@ -406,6 +412,20 @@ int main(int argc, char** argv) {
         // The renderer isn't here to take what each character queued to be drawn: given back to the pool instead.
         const int side = At<int>(g_exe + 0x23FD7C0), queued = At<int>(g_exe + 0x23FD7CC);
         drawn += queued;
+        if (std::getenv("KH1_SKEL") && ours && i % 12 == 6) {  // where the skeleton keeps the place it is posed at
+            auto from = reinterpret_cast<std::uintptr_t (*)(std::uint32_t)>(g_exe + 0x38ADC0);
+            const std::uintptr_t sk = from(At<std::uint32_t>(ours + kSkeleton));
+            std::printf("skel motion %X at %.0f, actor %.1f %.1f yaw %.2f:", At<std::uint32_t>(ours + kMotion) & 0xFFFF, At<float>(ours + kMotionTime), At<float>(ours + kPos), At<float>(ours + kPos + 8), At<float>(ours + kYaw));
+            for (int o = 0; o < 0x200; o += 4) {
+                const std::uint32_t v = At<std::uint32_t>(sk + o);
+                float f;
+                std::memcpy(&f, &v, 4);
+                if (!v) continue;
+                if (std::fabs(f) > 1e-4f && std::fabs(f) < 1e5f) std::printf(" +%X=%.3f", o, f);
+                else std::printf(" +%X=#%X", o, v);
+            }
+            std::puts("");
+        }
         // KH1_DUMP=<file>: what was drawn last, joint by joint, for tools/re/kh1pose.py. The queue's own copy of it.
         static std::FILE* dump = std::getenv("KH1_DUMP") ? std::fopen(std::getenv("KH1_DUMP"), "wb") : nullptr;
         if (dump && queued && ours && i % 6 == 0) {
@@ -413,9 +433,10 @@ int main(int argc, char** argv) {
             const std::uintptr_t line = g_exe + 0x23FDC58 + 0x68 * (0x4E * side + queued - 1);
             const std::uintptr_t skeleton = from(At<std::uint32_t>(ours + kSkeleton));
             const std::int32_t head[4] = {At<std::int16_t>(At<std::uintptr_t>(line + 0x18)), At<std::uint8_t>(line + 0x60) & 1,
-                                          At<std::int16_t>(At<std::uintptr_t>(At<std::uintptr_t>(skeleton))), At<std::int32_t>(ours + kMotion)};
+                                          At<std::int16_t>(At<std::uintptr_t>(At<std::uintptr_t>(skeleton))), At<std::int32_t>(ours + kMotion) & 0xFFFF | At<std::int32_t>(ours + kMotionPlayed) << 16};
+            const float at[4] = {At<float>(ours + kPos), At<float>(ours + kPos + 4), At<float>(ours + kPos + 8), At<float>(ours + kMotionTime)};
             std::fwrite(head, sizeof(head), 1, dump);
-            std::fwrite(reinterpret_cast<void*>(ours + kPos), 16, 1, dump);
+            std::fwrite(at, sizeof(at), 1, dump);
             std::fwrite(reinterpret_cast<void*>(from(At<std::uint32_t>(At<std::uintptr_t>(line + 0x10)))), 64 << head[1], head[0], dump);
             std::fwrite(reinterpret_cast<void*>(from(At<std::uint32_t>(skeleton + kSkelMatrices))), 64, head[2], dump);
             std::fflush(dump);
