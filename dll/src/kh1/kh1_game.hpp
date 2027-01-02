@@ -305,6 +305,13 @@ constexpr Function kFreeFiles {0x285B40, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x
 constexpr Function kLoadGroup {0x287DE0, {0x48, 0x8B, 0x05, 0x49, 0x38, 0x6E, 0x02, 0x89, 0x0D, 0x7F, 0x38, 0x6E}, "load a group"};
 constexpr Function kGroupLoaded {0x1B5130, {0x81, 0x25, 0x56, 0xD4, 0x1C, 0x02, 0xFF, 0xFF, 0xFF, 0xBF, 0xC3, 0xCC}, "group loaded"};
 constexpr std::uint32_t kGroupLoads = 0x40000000;      // of kScriptState
+// Or one by one (script command 0xB5, then 0xB6 waits for the bit): a boss's files, which the scene before him loads.
+constexpr Function kLoadOne {0x285EE0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B}, "load one's files"};  // (id, then): 0 = it has none
+constexpr Function kOneLoaded {0x1B50E0, {0x81, 0x25, 0xA6, 0xD4, 0x1C, 0x02, 0xFF, 0xDF, 0xFF, 0xFF, 0xC3, 0xCC}, "one's files loaded"};
+constexpr std::uint32_t kOneLoads = 0x2000;            // of kScriptState
+// The places those files lie in (kRecSlot): whose it is now (a big file's first), and that file's name.
+constexpr std::uintptr_t kPlaces = 0x2869DD0;
+constexpr int kPlaceSize = 0x50, kPlaceName = 4, kPlaceNameSize = 32;
 constexpr int kMatchWon = 20;                          // the arena's scene between two rounds: loads the next one's and starts it
 constexpr int kMatchLost = 99, kMatchLeft = 98;       // those programs: lost, and out of the arena after it
 constexpr Function kFoeOver {0x2BC7A0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x05, 0xD3, 0xAA, 0xA7}, "a boss's Game Over"};  // (what killed him): of an enemy's script

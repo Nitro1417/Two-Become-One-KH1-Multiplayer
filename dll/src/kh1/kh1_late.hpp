@@ -187,6 +187,25 @@ inline std::vector<LateOwed> OwedFor(const std::uint8_t* before, const std::uint
     return owed;
 }
 
+// Donald or Goofy stands beside our player and isn't in the party: a room's script took them out as it opened, and the scene that lets
+// them join was over before we came back (Guard Armor's square). The next level one of them gained crashed the game, as its message
+// looks for their place in the party (2027-01-01).
+class MateBack {
+public:
+    static constexpr std::uint32_t kAfterMs = 3000;  // that scene, if it is still to come, begins sooner
+    // calm: no scene, and the other player's game runs this fight with them in it. true = they join now.
+    bool Frame(bool stands, bool inParty, bool calm, std::uint32_t nowMs) {
+        if (!stands || inParty || !calm) return waits_ = false;
+        if (!waits_) waits_ = true, since_ = nowMs;
+        if (nowMs - since_ < kAfterMs) return false;
+        return waits_ = false, true;
+    }
+
+private:
+    bool waits_ = false;
+    std::uint32_t since_ = 0;
+};
+
 // A world's guest (Tarzan, Ariel...) joins in a scene and stays behind when F6 goes to another world. Who came back with F6, or was
 // elsewhere for that scene, had none: Deep Jungle's scenes at the cliff count on him and crashed both games (2027-01-01).
 class GuestAlong {

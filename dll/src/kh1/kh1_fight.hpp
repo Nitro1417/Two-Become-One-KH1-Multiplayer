@@ -26,6 +26,16 @@ constexpr bool RikusSword(bool out, int blade) { return out && blade <= 1; }
 constexpr std::uint32_t kGetsUp = 0x1000044, kFlies = 0x75, kStands = 0;  // motions; bit 24: busy until it ends
 constexpr std::uint32_t MotionUp(bool hasGetsUp, bool hasFlies) { return hasGetsUp ? kGetsUp : hasFlies ? kFlies : kStands; }
 
+// An enemy of theirs whose files aren't here: whoever comes back into a fight missed the scene that loads them. A slot holds the
+// files of one kind at a time, so not while somebody else here still uses it, and nothing else may be loading.
+constexpr std::uint32_t kLateFilesMs = 300;  // after the room has opened
+// Big ones take several places in a row: Guard Armor 35 to 41.
+constexpr bool SlotsMeet(int a, int aCount, int b, int bCount) { return a >= 0 && b >= 0 && a < b + (bCount > 1 ? bCount : 1) && b < a + (aCount > 1 ? aCount : 1); }
+constexpr bool StandIn(std::uint32_t id) { return id >> 16 == 2; }  // somebody in a room's scene: no enemy, nobody of the party
+constexpr bool LoadLate(bool loaded, int slot, bool slotUsed, bool busy, std::uint32_t sinceRoomMs) {
+    return !loaded && slot >= 0 && !slotUsed && !busy && sinceRoomMs >= kLateFilesMs;
+}
+
 constexpr int kFoesInPacket = 32, kHitsInPacket = 6;
 
 #pragma pack(push, 1)

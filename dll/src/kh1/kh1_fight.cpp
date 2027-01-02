@@ -612,13 +612,72 @@ void SlowDown() {
     slow = now;
 }
 
+// Clayton and the Stealth Sneak, for whoever comes back into that fight: the scene between its two halves loads them, and it is over (2027-01-01).
+std::uint32_t g_loading = 0;  // whose files we have asked for
+const char* FileOf(std::uintptr_t r) { return reinterpret_cast<const char*>(FromHandle(Read<std::uint32_t>(r + kRecModelName))); }
+// Is its file still there? Another one's may have come over it since, and the record doesn't say so.
+bool HasFile(std::uintptr_t r) {
+    if (!FromHandle(Read<std::uint32_t>(r + kRecModel))) return false;
+    const int slot = Read<std::int8_t>(r + kRecSlot);
+    if (slot < 0) return true;
+    const std::uintptr_t place = Exe() + kPlaces + static_cast<std::uintptr_t>(slot) * kPlaceSize;
+    const char* name = FileOf(r);
+    return Read<std::int8_t>(place) == slot && name && !std::strncmp(reinterpret_cast<const char*>(place + kPlaceName), name, kPlaceNameSize);
+}
+// Who stands here with another file in one of its places, 0 = nobody. Whoever stands in their game too is no such one: there both files
+// fit (a record can claim more than its file takes).
+bool TheirsToo(std::uint32_t id) {
+    bool is = false;
+    g_foes.Each(g_now, [&](const Foe& f) { is |= f.id == id; });
+    return is;
+}
+std::uintptr_t InItsPlace(std::uintptr_t r) {
+    for (int i = 0; i < kActorCount; ++i) {
+        const std::uintptr_t a = Actor(i);
+        const std::uint32_t who = Read<std::uint32_t>(a + kId);
+        if ((Status(a) & 3) != 1 || a == PartnerActor() || a == Sora() || TheirsToo(who)) continue;  // (bit 1: it goes)
+        const std::uintptr_t o = Call<FindFn>(kFindRecord)(who);
+        if (!o || !SlotsMeet(Read<std::int8_t>(r + kRecSlot), Read<std::uint8_t>(r + kRecSlots), Read<std::int8_t>(o + kRecSlot), Read<std::uint8_t>(o + kRecSlots))) continue;
+        const char *ours = FileOf(r), *theirs = FileOf(o);  // Guard Armor's three parts are one file
+        if (!ours || !theirs || Read<std::int8_t>(r + kRecSlot) != Read<std::int8_t>(o + kRecSlot) || std::strcmp(ours, theirs)) return a;
+    }
+    return 0;
+}
+bool FilesHere(std::uint32_t id, std::uintptr_t r) {
+    const bool loads = Read<std::uint32_t>(Exe() + kScriptState) & (kOneLoads | kGroupLoads);
+    // The record has its place and the place its name as soon as a load begins, long before the files are there: put out then, a cup's
+    // enemy of the next round crashed the game (exe+0x1D5C0B, 2027-01-01).
+    if (loads) return false;
+    if (HasFile(r)) return true;
+    if (InRound()) return false;  // a round of the arena: CatchUp loads all of it, and needs the room empty until then
+    const std::uintptr_t other = InItsPlace(r);
+    const int slot = Read<std::int8_t>(r + kRecSlot);
+    if (!LoadLate(false, slot, other && !StandIn(Read<std::uint32_t>(other + kId)), loads, g_now - g_roomSince)) return false;
+    // Someone of an earlier scene, as the room had them at the start (Donald and Goofy above Guard Armor's square). In the other game
+    // this one's files lie there, so they are long gone; loaded over them while they stood here, the game crashed.
+    if (other) {
+        Log("fight: %X goes, %X comes in its place", Read<std::uint32_t>(other + kId), id);
+        Call<void(__fastcall*)(std::uintptr_t)>(kRemove)(other);
+        return false;
+    }
+    if (Call<int(__fastcall*)(std::uintptr_t)>(kFilesBusy)(0)) return false;
+    Call<void(__fastcall*)()>(kFreeFiles)();
+    Write<std::uint32_t>(Exe() + kScriptState, Read<std::uint32_t>(Exe() + kScriptState) | kOneLoads);
+    if (!Call<int(__fastcall*)(std::uint32_t, std::uintptr_t)>(kLoadOne)(id, Exe() + kOneLoaded.at))
+        Write<std::uint32_t>(Exe() + kScriptState, Read<std::uint32_t>(Exe() + kScriptState) & ~kOneLoads);
+    g_loading = id;
+    Log("fight: %X is in their fight, its files load (slot %d)", id, slot);
+    return false;
+}
+
 void PutOut(const Foe& f) {
     if (RoomCloses()) return;  // all of them are gone at once then: nobody is missing
+    if (const Pose* peer = LinkNewest(); InRound() && peer && peer->event != Read<std::uint32_t>(Exe() + kEventNumber)) return;  // of another round than ours
     std::uint32_t& asked = g_asked[f.id];
     if (asked && g_now - asked < kAgainMs) return;
-    asked = g_now;
     const std::uintptr_t r = Call<FindFn>(kFindRecord)(f.id);
-    if (!r || !FromHandle(Read<std::uint32_t>(r + kRecModel))) return;  // its files aren't in this room (yet)
+    if (!r || !FilesHere(f.id, r)) return;
+    asked = g_now;
     const std::uintptr_t a = Call<SpawnFn>(kSpawn)(f.id);
     if (g_log) Log("fight: %X/%u comes out here too: %s", f.id, f.gen, IndexOf(a) >= 0 ? "yes" : "no");
 }
@@ -814,6 +873,8 @@ void FightPlace(Pose* mine) {
     mine->defence = static_cast<std::uint8_t>(std::clamp(Read<std::int32_t>(Exe() + kSoraNumbers + kNumDefence), 0, 255));
 }
 
+bool FightMateStands(int who) { return FindMate(who) >= 0; }
+bool FightCameLate() { return g_loading != 0; }
 void FightCopied() { g_owed.Copied(); }
 void FightContinued() {
     if (const int again = g_owed.Continued()) Log("fight: %d EXP of the other player's fights once more", again);
@@ -832,7 +893,7 @@ void FightFrame(const Pose& mine, std::uint32_t nowMs) {
     // In the Dive to the Heart too: its lessons are shared (kh1_story.cpp). Each with their own, two Darksides fell one after the other (2027-01-01).
     const int place = placeOf(mine), theirs = peer && !OwnDive(peer->world, peer->room) ? placeOf(*peer) : -1;
     if (peer && !LinkHost()) g_times = std::clamp<int>(peer->enemyHp, 1, 3);
-    if (place != g_place) g_place = place, g_roomSince = nowMs, g_foes.Clear(), g_done.clear(), g_asked.clear(), g_lastWords.clear(), g_words.Clear(), g_parts.Clear();
+    if (place != g_place) g_place = place, g_roomSince = nowMs, g_foes.Clear(), g_done.clear(), g_asked.clear(), g_lastWords.clear(), g_words.Clear(), g_parts.Clear(), g_loading = 0;
     const bool ran = g_run.Runs(), followed = g_run.Follows();
     g_run.Frame(LinkHost(), place, theirs, peer && peer->flags & kRuns);
     if (place >= 0 && (ran != g_run.Runs() || followed != g_run.Follows())) {

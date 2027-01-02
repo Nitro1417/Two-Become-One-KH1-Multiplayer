@@ -97,6 +97,7 @@ void MenuFrame(std::uint32_t nowMs);
 bool MenuHeard(const void* data, int len);
 bool MenuFigure(std::uintptr_t skeleton);  // the other player's, in the main menu            // a story scene, with the other player in the room
 bool InMatch();                  // a match in the arena
+bool InRound();                  // ... or one of the first ones there, before the cups
 bool ChestOpens();               // our player is at a chest: the game takes the controls, as in a scene
 void GearFrame(const Pose& mine, std::uint32_t nowMs);  // Donald's and Goofy's gear is one set (kh1_gear.cpp)
 bool GearHeard(const void* data, int len);
@@ -155,6 +156,8 @@ int EnemyHp();                              // 1 to 3 times: the host's choice
 void SetEnemyHp(int times);
 int FightGroup();     // of the room's groups of enemies the one the other player fights, 0 = none; -1 = others are still here
 bool FightFollows();  // the other player's game runs the enemies here
+bool FightMateStands(int who);  // Donald (1) or Goofy (2) in our room
+bool FightCameLate(); // our player came into this fight after a scene that changed it: our room doesn't know how it ends
 bool FightBoss();                           // a boss fight in our room: knocked out, one has to be healed
 void FightHeal(int hp);                    // the other player gets HP from us
 void FightMp(int mp);                      // or MP

@@ -612,7 +612,20 @@ void JoinsWhenAsked() {
     Check(a.Frame(6, false, 9000, 0) == 6, "one that comes by itself starts for both");
 }
 
+static void RoundsBetween() {
+    Check(FirstMatches(11, 2, 0, 1) && FirstMatches(11, 2, 0, 7) && !FirstMatches(11, 2, 0, 12) && !FirstMatches(11, 2, 9, 1) && !FirstMatches(3, 2, 0, 1) && !FirstMatches(11, 2, 0, 0), "a round of the matches before the cups");
+    MatchLate back;
+    Check(!back.Holds(0, 12, false, true) && back.Holds(1, 12, false, true) && back.Holds(1, 12, false, true), "they listen to Phil: our first round waits");
+    Check(back.Holds(1, 2, true, true) == false && !back.Holds(0, 2, true, true) && !back.Holds(2, 2, true, true), "they fight: ours go on until the same one");
+    Check(!back.Holds(2, 10, false, true), "won together, theirs a moment sooner: no waiting");
+    MatchLate both;
+    Check(!both.Holds(1, 1, false, true) && !both.Holds(1, 10, false, true), "from the start together: never");
+    MatchLate runs;
+    Check(!runs.Holds(1, 12, false, false), "nor in the game that runs the fight");
+}
+
 int main() {
+    RoundsBetween();
     JoinsWhenAsked();
     GivesUpOnce();
     BlackFruit();

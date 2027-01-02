@@ -187,6 +187,27 @@ inline bool Ahead(const std::uint8_t* mine, const std::uint8_t* theirs) {
     return false;
 }
 
+// The matches in the arena before the cups (version 0 of the room): rounds 1 to 7, and from 10 on what comes between them (the win, Phil's
+// talks). The game doesn't mark them as a match (InMatch), and each scene loads the files of the next, so nobody can be put into one:
+// whoever comes back plays them from the first, its enemies gone at once, and is there in seconds.
+constexpr bool FirstMatches(std::uint32_t world, std::uint32_t room, std::uint32_t set, int program) { return world == 11 && room == 2 && !set && program > 0 && program < 10; }
+// But not past the other player, who listens to Phil meanwhile (2027-01-01: three empty rounds ahead): then ours stays in its round.
+class MatchLate {
+public:
+    // round: ours, 0 = none; theirs: their program; follows: their game runs the room. true = our scripts wait.
+    bool Holds(int round, int theirs, bool theyPlay, bool follows) {
+        if (!follows || (!round && !theirs)) return late_ = false;
+        if (round && !was_) late_ = theirs != round;  // it begins, and they are somewhere else in it
+        was_ = round;
+        if (round && theirs == round) late_ = false;
+        return late_ && round && theirs >= 10 && !theyPlay;
+    }
+
+private:
+    bool late_ = false;
+    int was_ = 0;
+};
+
 // A scene looks at the story when it starts: whoever joins it needs the story as it was just before, or the same door opens in one
 // game and only gets talked about in the other. So at a scene's start the story from before it goes out first.
 class StoryCalm {

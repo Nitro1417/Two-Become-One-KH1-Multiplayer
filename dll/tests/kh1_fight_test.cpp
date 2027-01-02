@@ -120,6 +120,12 @@ void Bosses() {
     Check(Mate(f) == 2, "Goofy meanwhile is still Goofy");
     Check(WithShown(0x8243, Shown(0x8000), true) == 0x8000, "a boss's hand that comes loose can be hit in the other game too");
     Check(WithShown(0x8000, Shown(0x8241), true) == 0x8241, "and no more once it is back");
+    Check(SlotsMeet(35, 7, 35, 7) && SlotsMeet(35, 7, 41, 1) && SlotsMeet(35, 7, 30, 6) && SlotsMeet(41, 0, 35, 7), "the files of a big one lie over several places");
+    Check(!SlotsMeet(35, 7, 42, 1) && !SlotsMeet(35, 7, 30, 5) && !SlotsMeet(35, 7, -1, 7), "next to them is free");
+    Check(StandIn(0x20003) && !StandIn(0x30001) && !StandIn(0x30000) && !StandIn(0x40010), "only people of a scene make room");
+    Check(LoadLate(false, 30, false, false, 1000) && LoadLate(false, 0, false, false, kLateFilesMs), "a boss whose files the missed scene loads");
+    Check(!LoadLate(true, 30, false, false, 1000) && !LoadLate(false, -1, false, false, 1000), "not if they are here, or there are none");
+    Check(!LoadLate(false, 30, true, false, 1000) && !LoadLate(false, 30, false, true, 1000) && !LoadLate(false, 30, false, false, 100), "nor over somebody's who is here, nor while anything else loads, nor at once");
     Check(WithShown(0x8071, Shown(0x8031), false) == 0x8031, "a Shadow that can be hit in the game that runs it can be hit in the other one");
     Check(WithShown(0x8031, Shown(0x8071), false) == 0x8071, "and not while it can't there");
     Check(WithShown(0x8240, Shown(0x8003), false) == 0x8203, "0x200 stays its own for an ordinary enemy");

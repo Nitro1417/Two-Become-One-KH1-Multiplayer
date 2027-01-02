@@ -357,6 +357,18 @@ six slides, 50 the gorillas, 60 Sabor again, 70 the black fruit, 80 Clayton, 83 
 - **Who runs a room's enemies:** whoever was in it first; if both or neither, the host. The other game places copies of them,
   100 ms behind: their own step (exe+0x2B7260) is skipped, spawning and removing follow the first game, their attack
   scripts are ended. Somebody in the Game Over menu isn't in the room.
+- **Into a fight that has changed since** (`FilesHere`, `LoadLate`, 2027-01-01): 17 rooms load enemies' files one by one in the middle
+  (script command 0xB5, exe+0x285EE0; 0xB6 waits for bit 0x2000 of the script state): Clayton and the Sneak, Guard Armor after his
+  soldiers, Jafar, Ursula's and Oogie's rooms, the arena. Whoever comes back missed that, and had none of them. Now the game's own loader
+  gets them before they are put out. The room's script doesn't know how such a fight ends either: once it is won and the other game waits
+  at the next scene in the room's next version, ours goes there by itself (`FightCameLate`, `RoamFrame`).
+  - *Places:* files lie in places of 256 KB (`kRecSlot`, `kRecSlots`; table exe+0x2869DD0, 0x50 each: whose it is, then the file's name). A
+    record's handle stays when another file comes over its own, so `HasFile` asks the table. A freshly opened room can have people of its
+    first scene where the boss goes (0x20003 and 0x20004, Donald and Goofy above Guard Armor's square): loading over them while they stood
+    there crashed the game, so they go first (`StandIn`). In the arena `CatchUp` does all this.
+  - *The party:* that square's script empties the party list (+0x48E) as it opens, and the next scene lets Donald and Goofy join. Whoever
+    came back had them beside him but not in the list, and their next level crashed the game (exe+0x272623, its message looks for
+    their place). `MateBack` lets them join again.
 - **Hits:** a hit on a copy is sent to the game that runs it, and so are the enemies' hits on the other player. The hook on
   exe+0x2BF330 must never return 0: attack scripts read the record without a check (that was a crash). `ForNothing` gives them one
   with no damage and flag 0x20.
@@ -504,6 +516,12 @@ have a group, +0x58; exe+0x287DE0 loads one) and starts it. 99 and 98 are a defe
 - **Coming to a match that goes on** (F6): the first round starts by itself, its enemies gone; `CatchUp` loads the group of the
   round they are in and starts that. If they are between two rounds, it goes to that scene.
 - If ours is through with a round and theirs isn't, it waits at the end of 20.
+- **While a round's enemies load nobody is put out** (`FilesHere`, `PutOut`): records and places name the files before they are there, and a spawn then
+  crashed (exe+0x1D5C0B, 2027-01-01). And only enemies of the round both are in.
+- **The matches before the cups** (the room's version 0, the cups are 9): rounds 1 to 7, scenes 10 and on between them (10 the win, 12 and 14 Phil's
+  talks). The game doesn't mark them as a match (`InMatch` is false), and each scene loads the files of what comes next: starting Phil's talk by
+  itself crashed (exe+0x1DBE94, Phil's files weren't there). So whoever comes back plays the rounds from the first, empty ones, seconds each,
+  and `MatchLate` holds the scripts of their round while the other player is between two, or they would win rounds ahead (2027-01-01).
 - **A whole cup** (entrance 5) was played to its end 2026-12-31: eight rounds, the talk, Hercules, the scene after it with Riku in it, its prize in both bags.
 - **The final against Hercules** is Sora's alone: after the talk the game takes Donald and Goofy out by loading the room anew. All enemies are gone at once
   then, and a copy spawned in that moment reads files that are being thrown away (a crash, 2026-12-31): nothing of ours is spawned from the moment another

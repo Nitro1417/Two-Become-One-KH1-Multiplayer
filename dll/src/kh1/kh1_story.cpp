@@ -583,6 +583,13 @@ std::uint64_t __fastcall HookRun() {
         g_scene.Started(theirs, true, peer->eventCount);
         return 0;
     }
+    static MatchLate late;
+    static bool stays = false;
+    const bool first = Now(kWorld) == 11 && Now(kRoom) == 2 && !Now(kRoomSet) && !Now(kLoading);
+    const bool stay = late.Holds(first && InRound() ? Event() : 0, first ? theirs : 0, peer && peer->field, first && g_together && FightFollows());
+    if (stay != stays) Log("story: match %d %s (they are in %d)", Event(), stay ? "waits" : "goes on", theirs);
+    stays = stay;
+    if (stay) return 0;
     if (Now(kLoading)) g_walked = false;
     else if (free && Read<std::uintptr_t>(Exe() + kSoraActor)) g_walked = true;
     // Many never say that they can be skipped (Cid's first words): one that opens a room, or that moves the story.
@@ -766,6 +773,7 @@ void CloseSigns() {  // open, it would show the next room's text of that number 
         Log("story: window %d closes", number);
     }
 }
+bool InRound() { return InMatch() || (g_on && !(Now(kInCutscene) & kEventBit) && FirstMatches(Now(kWorld), Now(kRoom), Now(kRoomSet), Event())); }
 bool InMatch() { return g_on && Event() && (Now(kInCutscene) & (kMatchBits | kEventBit)) == kMatchBits; }
 bool PlaysInScene() {
     const auto sora = Read<std::uintptr_t>(Exe() + kSoraActor);
@@ -904,9 +912,11 @@ void SpotLeave() {
     Log("story: back to the last room, the scene waits for both");
 }
 
-// They are still in the scene that brought us here.
+// They are still in the scene that brought us here. Not if they wait at the start of one: that is the next, and it waits for us (all
+// without a number look the same; whoever came after the other into Clayton's end saw 30 s of black, 2027-01-01).
 bool StillInScene(const Pose* peer) {
-    return g_on && peer && peer->event && peer->event == g_scene.Last() && (static_cast<std::uint32_t>(peer->world) << 8 | peer->room) == g_scenePlace;
+    if (peer && peer->world == 11 && peer->room == 2 && peer->field) return false;  // they fight in the arena: a match is a scene to the game
+    return g_on && peer && peer->event && !(peer->holds & 32) && peer->event == g_scene.Last() && (static_cast<std::uint32_t>(peer->world) << 8 | peer->room) == g_scenePlace;
 }
 
 std::uint32_t ComingMs(const Pose* peer) {

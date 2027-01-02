@@ -284,8 +284,22 @@ static void Guests() {
     Check(after(odd, 5, 0, 3, false, 19000, 9000) == 0, "not in a scene");
 }
 
+static void Mates() {
+    const auto after = [](MateBack& m, bool stands, bool in, bool calm, std::uint32_t from, std::uint32_t ms) {
+        int n = 0;
+        for (std::uint32_t t = from; t <= from + ms; t += 16) n += m.Frame(stands, in, calm, t);
+        return n;
+    };
+    MateBack m;
+    Check(after(m, true, true, true, 0, 9000) == 0, "Donald is in the party: nothing to do");
+    Check(after(m, false, false, true, 10000, 9000) == 0, "he isn't here: nothing either");
+    Check(after(m, true, false, true, 20000, 2000) == 0 && after(m, true, false, false, 22016, 9000) == 0, "the scene that lets him join comes first");
+    Check(after(m, true, false, true, 32000, 2900) == 0 && after(m, true, false, true, 34912, 200) == 1, "no scene: he joins");
+}
+
 int main() {
     Guests();
+    Mates();
     Again(7), Again(8);
     LateJoin(9);
     Copy();
