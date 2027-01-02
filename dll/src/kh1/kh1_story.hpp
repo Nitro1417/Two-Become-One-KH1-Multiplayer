@@ -16,6 +16,21 @@ constexpr std::uint32_t kKindMask = 0x80000000;  // of what our player talked to
 // words on the beach (first playtest). What such a talk starts that has a number is a scene like any other.
 inline bool OnesOwnTalk(std::uint32_t talk) { return talk && !(talk & kKindMask); }
 
+// Deep Jungle's scenes have no numbers at all. There a talk is a scene of both once it moves the story on: how far a world is, or which
+// of Jane's slides have been looked at. The scripts write that as the scene begins.
+constexpr bool NoNumbers(std::uint32_t world) { return world == 5; }
+class StoryMoves {
+public:
+    void Begins(const std::uint8_t* story) { std::memcpy(was_, story + kFrom, kSize), std::memcpy(slides_, story + kSlides, kSlideCount), have_ = true; }
+    bool Moved(const std::uint8_t* story) const { return have_ && (std::memcmp(was_, story + kFrom, kSize) || std::memcmp(slides_, story + kSlides, kSlideCount)); }
+    void Forget() { have_ = false; }
+
+private:
+    static constexpr int kFrom = 0x900, kSize = 0x10, kSlides = 0x612, kSlideCount = 7;
+    std::uint8_t was_[kSize] = {}, slides_[kSlideCount] = {};
+    bool have_ = false;
+};
+
 class SceneShare {
 public:
     static constexpr int kTalk = 254;  // came from examining something, and can be skipped
@@ -123,6 +138,17 @@ struct StoryEdit {
     std::uint8_t was, is;
 };
 #pragma pack(pop)
+
+// Deep Jungle's five gorillas to save, each in a room of its own: whoever saves the fifth moves the story on. Two players who save the
+// last two at the same time each know of four, and it never would: then the host's story does, once it has both. True if it had to.
+inline bool AllGorillas(std::uint8_t* story) {
+    constexpr int kJungle = 0x905, kSaved = 0x60D;
+    if (story[kJungle] != 50) return false;
+    for (int i = 0; i < 5; ++i)
+        if (!story[kSaved + i]) return false;
+    story[kJungle] = 53;
+    return true;
+}
 
 // The host's side of an edit: taken if the byte is still as the friend knew it.
 inline bool TakeEdit(std::uint8_t* story, const StoryEdit& e) {

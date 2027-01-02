@@ -283,7 +283,7 @@ How far its story is: variable B04 (exe+0x2DE9F60+0x904).
 - **Status bits 30 and 31** of an actor (`C3254E4D`) come and go by themselves in both games. They don't mean that it is gone.
 - **Losing to Leon** is no Game Over but scene 99, and the story goes on from it as after a win. It starts when both are down.
 - **Guard Armor** (somebody 401) is three actors with the same whole body: trunk 0x3000B, 0x3000A and 0x30009 for what is off. His own script
-  hides the rest of each with bit masks (`kHiddenParts`: which can't be hit, and five for how it is drawn). The copy's script doesn't
+  hides the rest of each with bit masks (`kHiddenParts`: which can't be hit, and six for how it is drawn). The copy's script doesn't
   run, so broken limbs stayed in the other player's picture. The game that runs him now tells the masks (`kBossParts`, `TellParts`, when
   they change and every 3 s), kept back as long as his movements are (`PartsLine`).
 - **His feet and hands have HP of their own** (12 % and 28 % of his full 700: 84, 84, 196, 196), in his script's memory, worked out
@@ -326,6 +326,24 @@ How far its story is: variable B07 (exe+0x2DE9F60+0x907). Its rooms' versions ar
 - **Losing the tower fight** is one Game Over for both; Continue goes back to before the trial. Both verdicts were seen.
 - **The tea garden:** the chairs are deeds and come to both. The party starts by reading the picture twice, each player for themselves.
 - **Testing:** `mem.py warp` takes hexadecimal numbers. An entrance the world doesn't have crashes the game.
+
+### Deep Jungle (played from the arrival to the sealed keyhole, step 110, between two real games on one PC, 2027-01-01)
+
+How far its story is: variable B05 (exe+0x2DE9F60+0x905). World 5; file `tzNN` is room NN-1. Steps: 10 Sabor in the tree house, 23 the tent, 26 to 32 the
+six slides, 50 the gorillas, 60 Sabor again, 70 the black fruit, 80 Clayton, 83 the Stealth Sneak, 92 the keyhole, 110 done.
+
+- **Its scenes have no numbers** (`NoNumbers`). A talk is a scene of both once it moves the story on (`StoryMoves`).
+- **The first fight with Sabor** ends when the script reads less than 10 HP (`kAskHp`): with either player's, for both (`ScriptHp`).
+- **The five gorillas:** two players who save the last two at the same time each know of four. The host's story moves on then (`AllGorillas`).
+- **The black fruit** breaks at the fifteenth hit, which the script counts (variable A98): both players' hits are one count (`FruitShare`).
+- **The Stealth Sneak** is only a shimmer by actor+0x394, one more of the parts that go to the other game (`kHiddenParts`).
+- **No boss is put out or taken away while a scene runs** (`FollowRoom`). A skipped scene runs about 128 times as fast. The Sneak, put out early in the
+  friend's game, roared every 0.1 s in it; the file loader waits for silence before it takes in sounds, and the game hung for good.
+- **Clayton** can't be hit while he rides. Whoever came into the room first runs him, which may be the friend. His death ends the fight, the Sneak's doesn't.
+- **Tarzan** is the party's fourth (3). The scripts count on him in the scenes 83 and 86: without him both games crashed there (exe+0x392828), as a new
+  character came in over Donald's model. F6 from another world leaves a guest behind, and nothing in this world brings him back. So whoever has none
+  takes the other player's after 3 s in the same world (`GuestAlong`, exe+0x284B20), but not if the story has just taken him from them.
+- **Testing:** the states of `day.py` don't hold the party. `tarzan.py` puts him in.
 
 ## Fights (step 3, 2026-12-30)
 
@@ -579,7 +597,7 @@ Not yet played: a gift while they are in a menu, a full bag, a boss's orbs, Trin
   "gets up" (0x44): he just flies on.
 - **The main menu's figure** sits at no fixed address: it is the actor-less one with the model of the room's Sora while the menu is open.
 - **A world's guest** (Ariel, Jack, Peter Pan: the fourth byte of the party, 6 to 8) stays behind when F6 goes to another world (exe+0x2856B0), as with
-  the gummi ship. With the wrong guest along, the scene in Neverland's clock tower crashed the game (exe+0x29E865), with one player and no friend too.
+  the gummi ship. Back in his world he joins again if the other player has him (`GuestAlong`). With the wrong guest along, the scene in Neverland's clock tower crashed the game (exe+0x29E865), with one player and no friend too.
 - **The Phantom** (clock tower, entrance 0x1F, set 1), and with him any enemy whose own program makes effects:
   - His heart, whose colour says what hurts him, the numbers of his count and the glow on who he counts for exist only in the game that runs him.
     Everything made out of an enemy's effect file (+0x68) in the actors' own step (exe+0x298940) is told to the other game (`kFoe` in `kh1_limit.cpp`).

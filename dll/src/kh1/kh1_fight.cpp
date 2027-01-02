@@ -263,7 +263,7 @@ void Follow(std::uintptr_t a, Slot& s) {
     SetHp(a, IsFoe(a) && IsBoss(WhoIs(a)) && !(f.state & kFoeDead) ? (std::max<int>)(f.hp, 1) : f.hp, f.maxHp);  // at 0 it feels no hit
     DropHits(a);
     if (const Parts* p = IsFoe(a) && IsBoss(WhoIs(a)) ? g_parts.Of(Read<std::uint32_t>(a + kId), g_now) : nullptr; p && p->place == g_place)
-        for (int k = 0; k < 6; ++k) Write(a + kHiddenParts[k], p->hidden[k]);
+        for (std::size_t k = 0; k < std::size(kHiddenParts); ++k) Write(a + kHiddenParts[k], p->hidden[k]);
     if (s.motion == f.motion && s.count == f.motionCount) return;
     s.motion = f.motion, s.count = f.motionCount;
     Call<MotionFn>(kPlayMotion)(a, f.motion, kBlend);
@@ -492,6 +492,7 @@ void HearTowardLeon(int n) {
 }
 
 // A boss loses a limb, or takes his hands off.
+static_assert(sizeof(Parts::hidden) == sizeof(kHiddenParts));
 void TellParts() {
     for (int i = 0; i < kActorCount; ++i) {
         const std::uintptr_t a = Actor(i);
@@ -499,7 +500,7 @@ void TellParts() {
         Slot& s = SlotOf(i);
         Parts p {Read<std::uint32_t>(a + kId), g_place};
         bool any = false;
-        for (int k = 0; k < 6; ++k) any |= (p.hidden[k] = Read<std::uint32_t>(a + kHiddenParts[k])) != 0;
+        for (std::size_t k = 0; k < std::size(kHiddenParts); ++k) any |= (p.hidden[k] = Read<std::uint32_t>(a + kHiddenParts[k])) != 0;
         if (p == s.parts && (!any || g_now - s.partsAt < 3000)) continue;  // once more now and then: they may have just come
         s.parts = p, s.partsAt = g_now;
         Hit h {};
@@ -632,7 +633,11 @@ void TakeOut(std::uintptr_t a, int mate) {
     Log("fight: %s is out of the fight in their game, so here too", mate == 1 ? "Donald" : mate == 2 ? "Goofy" : "a guest");
 }
 
+// A scene of ours puts its people out and takes them away itself. While one is skipped the game runs over a hundred times as fast: the
+// Stealth Sneak, put out because the host fought him already, roared every 0.1 s, and the scene waits for quiet to load him (2027-01-01).
 void FollowRoom() {
+    const bool scene = SceneMoves();
+    if (scene) g_roomSince = g_now;
     bool there[kActorCount] = {};  // or not to be touched
     g_foes.Each(g_now, [&](const Foe& f) {
         const int mate = Mate(f), i = mate ? FindMate(mate) : Find(f.id);
@@ -640,7 +645,7 @@ void FollowRoom() {
         const auto done = g_done.find(f.id);
         const bool over = done != g_done.end() && done->second == f.gen;
         if (i < 0) {
-            if (!over && !(f.state & kFoeDead)) PutOut(f);
+            if (!scene && !over && !(f.state & kFoeDead)) PutOut(f);
             return;
         }
         Slot& s = SlotOf(i);
@@ -653,7 +658,7 @@ void FollowRoom() {
         s.copy = true, s.gen = f.gen, s.now = f;
         if (mate && f.state & kMateOut && !(Status(Actor(i)) & kTakenBit)) TakeOut(Actor(i), mate);
     });
-    if (!g_foes.Any()) return;
+    if (scene || !g_foes.Any()) return;
     for (int i = 0; i < kActorCount; ++i) {
         const std::uintptr_t a = Actor(i);
         if (there[i] || !IsFoe(a)) continue;

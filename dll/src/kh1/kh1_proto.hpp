@@ -20,7 +20,7 @@ constexpr bool TagsDiffer() {
     return true;
 }
 static_assert(TagsDiffer(), "two messages begin alike: whoever looks first takes both");
-constexpr std::uint16_t kVersion = 20;            // raised when Pose or a rule of the two changes: both players need the same
+constexpr std::uint16_t kVersion = 21;            // raised when Pose or a rule of the two changes: both players need the same
 constexpr int kMotionSlots = 352;                 // a .mset's slot table
 
 enum class Character : std::uint8_t { kSora, kRiku, kKairi, kCount };
@@ -88,7 +88,8 @@ struct Pose {
     Deed deed;                // what they did last to a thing of the room
     Struck struck;
     std::uint8_t pick;        // the box of the trial they chose (kTrialBoxes), 0 = none yet
-    std::uint8_t cranks[4];   // what they have taken off the crank tower's parts so far (CrankShare)
+    std::uint8_t cranks[4];   // what they have taken off the crank tower's parts so far (CrankShare); in Deep Jungle [0]: hits on the fruit (FruitShare)
+    std::uint8_t guest;       // the world's guest in their party (GuestAlong), 0 = none
 };
 #pragma pack(pop)
 

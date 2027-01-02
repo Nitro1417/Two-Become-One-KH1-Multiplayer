@@ -64,6 +64,7 @@ bool SpotPlays();                // that wait is for the start of one
 bool PlayWaits();                // ours is over, theirs isn't
 bool InScene();                  // a story scene is running, or a talk
 bool StoryTalks();  // to somebody, which is each player's own
+std::uint32_t JustTouched();  // the thing of the room our player has walked into in the last second, 0 = none
 struct Matrix;
 void TagInit();
 void TagOpen(bool open);          // every frame: their menu is open

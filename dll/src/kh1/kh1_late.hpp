@@ -187,4 +187,28 @@ inline std::vector<LateOwed> OwedFor(const std::uint8_t* before, const std::uint
     return owed;
 }
 
+// A world's guest (Tarzan, Ariel...) joins in a scene and stays behind when F6 goes to another world. Who came back with F6, or was
+// elsewhere for that scene, had none: Deep Jungle's scenes at the cliff count on him and crashed both games (2027-01-01).
+class GuestAlong {
+public:
+    static constexpr std::uint32_t kAfterMs = 3000;  // a scene takes him from one game a moment before the other
+    static constexpr int kFirst = 3, kLast = 8;
+    static bool Is(int who) { return who >= kFirst && who <= kLast; }
+    // Our party's guest and theirs, 0 = none. calm: both walk around in the same world. Returns who is to join us, 0 = nobody.
+    int Frame(int world, int ours, int theirs, bool calm, std::uint32_t nowMs) {
+        if (world != world_) world_ = world, had_ = left_ = waits_ = false;
+        if (ours) had_ = true;
+        else if (had_) left_ = true;  // the story took him: theirs will go too
+        if (ours || left_ || !calm || !Is(theirs)) return waits_ = false, 0;
+        if (!waits_) waits_ = true, since_ = nowMs;
+        if (nowMs - since_ < kAfterMs) return 0;
+        return waits_ = false, theirs;
+    }
+
+private:
+    int world_ = -1;
+    bool had_ = false, left_ = false, waits_ = false;
+    std::uint32_t since_ = 0;
+};
+
 }  // namespace kh1coop

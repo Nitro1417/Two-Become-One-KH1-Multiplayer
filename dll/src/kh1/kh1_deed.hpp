@@ -139,6 +139,42 @@ private:
     std::uint32_t now_ = 1;
 };
 
+// A fight that a room's script ends by the player's HP (Sabor in the tree house) is one fight: it ends for both once either is that low.
+// there: the other player is in this room, in the fight or already in the scene after it; inField: walking about, so that 0 HP are real.
+constexpr bool HpAsOne(std::uint32_t world) { return world == 5; }
+constexpr std::int32_t ScriptHp(std::int32_t ours, std::int32_t theirs, bool there, bool inField) {
+    return there && (theirs > 0 || inField) && theirs < ours ? theirs : ours;
+}
+
+// The black fruit in the Climbing Trees that Jane is behind breaks at the fifteenth hit, which the room's script counts: both players'
+// hits are one count. The script only looks at a hit, and only for just that number, so the last one is always a hit of its own.
+class FruitShare {
+public:
+    static constexpr std::int32_t kBreaks = 15;
+    std::uint8_t told = 0;  // our player's hits, goes round at 256
+    bool breaks = false;    // after Frame: theirs was the last one; set the count to one before it and let it be hit
+    // The count as it has to be from here on.
+    std::int32_t Frame(std::int32_t count, bool together, std::uint8_t theirs) {
+        breaks = false;
+        if (have_ && count > was_) told = static_cast<std::uint8_t>(told + count - was_);
+        const std::uint8_t more = together && met_ ? static_cast<std::uint8_t>(theirs - seen_) : 0;
+        if (together) seen_ = theirs;
+        if (more && more < 128 && count < kBreaks) {
+            count += more;
+            if (count >= kBreaks) count = kBreaks - 1, breaks = true;
+        }
+        // (the hit that breaks it here is theirs, not one more of ours)
+        was_ = breaks ? kBreaks : count, have_ = true, met_ = together;
+        return count;
+    }
+    void Forget() { have_ = met_ = false; }
+
+private:
+    bool have_ = false, met_ = false;
+    std::int32_t was_ = 0;
+    std::uint8_t seen_ = 0;
+};
+
 // The Queen's crank tower: what its three cranks and the tower itself can still take is kept by the room's script, not as HP. Each
 // game tells how much its own player has taken off so far, and takes off what the other one's has.
 class CrankShare {

@@ -536,7 +536,59 @@ void Undone() {
     Check(mine[kLamp] == 0 && back.size() == 1 && back[0].was == 0x20 && back[0].is == 0 && TakeEdit(host.data(), back[0]) && !host[kLamp], "too late: then the host's goes out as well");
 }
 
+void SaborsFirstFight() {
+    Check(ScriptHp(18, 9, true, true) == 9 && ScriptHp(9, 18, true, true) == 9, "either one low: the fight is over in both games");
+    Check(ScriptHp(18, 9, true, false) == 9, "also while they are already in the scene after it");
+    Check(ScriptHp(18, 0, true, true) == 0 && ScriptHp(18, 0, true, false) == 18, "knocked out counts, not loaded yet doesn't");
+    Check(ScriptHp(18, 5, false, true) == 18, "in another room: our own");
+    Check(HpAsOne(5) && !HpAsOne(0) && !HpAsOne(1), "not the Dive or the islands, those fights are each player's own");
+}
+
+void TalksWithoutNumbers() {
+    std::vector<std::uint8_t> story(0xA80);
+    StoryMoves m;
+    Check(!m.Moved(story.data()), "nobody talked to yet");
+    m.Begins(story.data());
+    story[0x606] = 4;
+    Check(!m.Moved(story.data()), "small talk, or a party formed: each player's own");
+    story[0x905] = 26;
+    Check(m.Moved(story.data()), "Jane sends us for the slides: a scene of both");
+    m.Begins(story.data());
+    story[0x613] = 1;
+    Check(m.Moved(story.data()) && NoNumbers(5) && !NoNumbers(4), "a slide is looked at together");
+}
+
+void Gorillas() {
+    std::vector<std::uint8_t> story(0xA80);
+    story[0x905] = 50, story[0x60D] = story[0x60E] = story[0x60F] = story[0x610] = 1;
+    Check(!AllGorillas(story.data()) && story[0x905] == 50, "four saved: on with the fifth");
+    story[0x611] = 1;
+    Check(AllGorillas(story.data()) && story[0x905] == 53, "the last two at once: the story goes on");
+    story[0x905] = 57;
+    Check(!AllGorillas(story.data()) && story[0x905] == 57, "later: nothing to do");
+}
+
+void BlackFruit() {
+    FruitShare a, b;
+    std::int32_t x = 0, y = 0;
+    bool broke = false;
+    const auto frames = [&] { for (int i = 0; i < 2; ++i) { const auto ta = a.told, tb = b.told; x = a.Frame(x, true, tb); if (a.breaks) ++x, broke = true; y = b.Frame(y, true, ta); if (b.breaks) ++y, broke = true; } };
+    frames();
+    for (int i = 0; i < 7; ++i) ++x, frames(), ++y, frames();
+    Check(x == 14 && y == 14 && !broke, "seven each are fourteen in both games");
+    ++y, frames();
+    Check(x == 15 && y == 15 && broke, "the fifteenth breaks it in both");
+    frames();
+    Check(a.told == 7 && b.told == 8, "and isn't told back");
+    FruitShare c;
+    Check(c.Frame(3, false, 9) == 3 && c.Frame(3, true, 9) == 3 && c.Frame(3, true, 12) == 6, "from before we met: not counted");
+}
+
 int main() {
+    BlackFruit();
+    Gorillas();
+    TalksWithoutNumbers();
+    SaborsFirstFight();
     Undone();
     TrialOfAlice();
     SpellsOnThings();

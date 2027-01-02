@@ -501,7 +501,7 @@ void WhereItLies(Given& g) {  // its script may have taken it away already: it i
     if (a) g.x = static_cast<std::int16_t>(Read<float>(a + kPos)), g.z = static_cast<std::int16_t>(Read<float>(a + kPos + 8));
 }
 void Picks(const Given& g) {
-    const std::uint32_t thing = g.of;
+    const std::uint32_t thing = g.of ? g.of : JustTouched();  // Jane's slides: walked into, and the room's script gives them
     if (thing >> 16 != kThings && (thing >> 16 != kBeings || InScene())) return;  // in a scene people leave for other reasons
     static int next = 0;
     for (const Picked& p : g_picked)

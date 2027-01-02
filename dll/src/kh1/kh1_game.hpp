@@ -139,6 +139,7 @@ constexpr Function kDraw {0x1D4070, {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0
 constexpr Function kPackageOf {0xE2B20, {0x4C, 0x8B, 0x1D, 0xF9, 0x84, 0x0C, 0x02, 0x4C, 0x8B, 0xD1, 0x4D, 0x8B}, "package of a file"};
 
 constexpr Function kEnter {0x17D530, {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0xD5, 0x09, 0x1B, 0x02, 0x48}, "enter a room"};   // (entrance): what doors call
+constexpr Function kJoinParty {0x284B20, {0x4C, 0x8B, 0x15, 0x79, 0x40, 0x5E, 0x02, 0x33, 0xD2, 0x8B, 0xC2, 0x44}, "join the party"};      // (who): takes the first empty place
 constexpr Function kLeaveParty {0x2856B0, {0x4C, 0x8B, 0x0D, 0xE9, 0x34, 0x5E, 0x02, 0x45, 0x33, 0xC0, 0x41, 0x8B}, "leave the party"};   // (who): the others move up
 constexpr Function kLoadEnd {0x192520, {0x48, 0x83, 0xEC, 0x78, 0x48, 0x8B, 0x05, 0x5D, 0x25, 0x3C, 0x00, 0x48}, "end of a load"}; // a task: 0 = call again next frame
 constexpr Function kShowBox {0x272540, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "message box"};   // (Sora, line, line)
@@ -227,6 +228,8 @@ constexpr int kCrankVars[4] = {0xA18, 0xA1C, 0xA20, 0xA08};  // of the Queen's c
 constexpr int kThreadOnStruck = 0xA0, kThreadKind = 0x334;  // where what it does when something strikes it begins; which kind of hit that was
 // A hit as kTrigger wants it for kind 2: a handle at kHitHandle of what it is given, and in what that stands for the kind.
 constexpr int kTriggerStruck = 2, kHitHandle = 0x2C, kHitKindOf = 4;
+constexpr int kFruitHits = 0xA98;   // of the Climbing Trees: the hits on the black fruit (kFruit)
+constexpr std::uint32_t kFruit = 0x4000E;
 constexpr int kCrankState = 0xA28;  // 0 = not hit yet, 1 = hit
 constexpr int kCrankHow = 0xA24;    // 3 = all cranks are broken: the tower itself can be hit
 constexpr int kThreadCode = 0x80, kThreadOnPrompt = 0xB4, kThreadOnHit = 0x9C;  // its instructions; where what it does then begins
@@ -235,6 +238,8 @@ constexpr int kThreadCode = 0x80, kThreadOnPrompt = 0xB4, kThreadOnHit = 0x9C;  
 constexpr std::uint32_t kCameraTaken = 0x400;
 constexpr std::uint32_t kHudHidden = 0xC;  // of kStateFlags: 4 the command menu and the gauges, 8 the rest; the scene's end shows them again
 constexpr Function kTakeCamera {0x1A75B0, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x48, 0x8B, 0x05, 0xCB, 0xD4, 0x3A}, "script: take the camera"};
+// How much HP the player has, for the script (also the Dive's and the islands' fights). Sabor's first fight is over below 10.
+constexpr Function kAskHp {0x1AE9C0, {0x40, 0x53, 0x48, 0x81, 0xEC, 0x30, 0x01, 0x00, 0x00, 0x48, 0x8B, 0x05}, "script: the player's HP"};
 constexpr Function kGiveControls {0x1A7660, {0x48, 0x83, 0xEC, 0x48, 0x48, 0x8B, 0x05, 0x1D, 0xD4, 0x3A, 0x00, 0x48}, "script: controls back"};
 constexpr std::uintptr_t kStateFlags = 0x2867364;  // u32
 
@@ -328,8 +333,8 @@ constexpr Function kFillMenu {0x294220, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x8
 constexpr Function kDrawCommand {0x27A920, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}, "draw a command's name"};
 constexpr std::uint32_t kTakenBit = 0x10000000;      // of kStatus: one of the party a boss has taken out of the fight (the Phantom's curse)
 constexpr Function kTakeOut {0x2BB310, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x09, 0xE8, 0xA3, 0xFA, 0x0C}, "out of the fight"};  // (handle of the one): of an enemy's script
-// Of an actor, a bit for each of its model's parts: which can't be hit, and five for how it is drawn. Written by a boss's script.
-constexpr int kHiddenParts[] = {0x9C, 0x38C, 0x390, 0x3A4, 0x3A8, 0x3AC};
+// Of an actor, a bit for each of its model's parts: which can't be hit, and six for how it is drawn (0x394: the Stealth Sneak is only a shimmer). Written by a boss's script.
+constexpr int kHiddenParts[] = {0x9C, 0x38C, 0x390, 0x394, 0x3A4, 0x3A8, 0x3AC};
 // A boss's script: the actor has its handle, and it has a pointer to its own numbers. In Guard Armor's: what each foot and hand starts
 // with, and the handle of what his three parts share, which has what is left of them.
 constexpr int kBrain = 0x144, kBrainNumbers = 0x30, kLimbsFull = 0x2C, kLimbsShared = 0x10, kLimbsLeft = 0x14;

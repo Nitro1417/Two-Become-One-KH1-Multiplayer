@@ -262,7 +262,30 @@ static void Copy() {
     Check(copy[kCopyBag + 5] == 0, "handed over: never less than none");
 }
 
+// A world's guest for who came back without him (GuestAlong).
+static void Guests() {
+    const auto after = [](GuestAlong& g, int world, int ours, int theirs, bool calm, std::uint32_t from, std::uint32_t ms) {
+        int who = 0;
+        for (std::uint32_t t = from; t <= from + ms && !who; t += 16) who = g.Frame(world, ours, theirs, calm, t);
+        return who;
+    };
+    GuestAlong back;
+    Check(after(back, 5, 3, 3, true, 0, 5000) == 0, "both have the guest: nothing to do");
+    Check(after(back, 4, 0, 3, false, 6000, 5000) == 0, "in another world: nobody joins");
+    Check(after(back, 5, 0, 3, true, 12000, 2000) == 0, "back: not at once");
+    Check(after(back, 5, 0, 3, true, 14016, 2000) == 3, "back: the guest joins");
+    Check(after(back, 5, 3, 3, true, 17000, 5000) == 0, "and only once");
+    GuestAlong story;
+    after(story, 5, 3, 3, true, 0, 1000);
+    Check(after(story, 5, 0, 3, true, 2000, 9000) == 0, "the story took the guest: not put back");
+    GuestAlong odd;
+    Check(after(odd, 5, 0, 2, true, 0, 9000) == 0, "Goofy is no guest");
+    Check(after(odd, 5, 0, 200, true, 9100, 9000) == 0, "a number that is nobody");
+    Check(after(odd, 5, 0, 3, false, 19000, 9000) == 0, "not in a scene");
+}
+
 int main() {
+    Guests();
     Again(7), Again(8);
     LateJoin(9);
     Copy();

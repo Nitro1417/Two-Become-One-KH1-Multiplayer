@@ -128,7 +128,7 @@ private:
 struct Parts {
     std::uint32_t id;
     int place;
-    std::uint32_t hidden[6];  // the fields at kHiddenParts
+    std::uint32_t hidden[7];  // the fields at kHiddenParts
     bool operator==(const Parts& o) const { return id == o.id && place == o.place && !std::memcmp(hidden, o.hidden, sizeof(hidden)); }
 };
 // Guard Armor and Opposite Armor have feet and hands with HP of their own, 12% and 28% or 30% and 15% of the full HP. No other enemy's

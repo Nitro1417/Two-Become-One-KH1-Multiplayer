@@ -51,6 +51,7 @@ int EnemyHp() { return g_enemyHp; }
 std::uint32_t LinkPeerAgeMs() { return g_age; }
 const char* PeerName() { return "Riku"; }
 bool InScene() { return false; }
+std::uint32_t JustTouched() { return 0; }
 std::uintptr_t PartnerSpace() { return 0; }  // so the found line stays as the game writes it: the name is looked at in the running game
 void Notice(const char*, const char*, const char*, std::uint32_t) {}
 void LinkUse(bool on) { g_link = on; }

@@ -3,6 +3,8 @@
 //   - when both load the same room at the same time, both leave the black screen together (LoadWait in kh1_proto.hpp);
 //   - messages: joined, left, at a story event.
 // How the game changes rooms, and what is still unproven in the running game: docs/KH1.md.
+#include "kh1_late.hpp"
+
 #include <windows.h>
 
 #include <algorithm>
@@ -248,6 +250,13 @@ constexpr const char* kNames[] = {"Sora", "Riku", "Kairi"};
 const char* NameOf(const Pose& p) { return p.name[0] ? p.name : kNames[p.character];
 }
 
+int Guest() {
+    const auto characters = Read<std::uintptr_t>(Exe() + kCharacters);
+    for (int i = 1; characters && i < kPartySize; ++i)
+        if (const int who = Read<std::uint8_t>(characters + kParty + i); GuestAlong::Is(who)) return who;
+    return 0;
+}
+
 }  // namespace
 
 void Notice(const char* title, const char* line1, const char* line2, std::uint32_t until) {
@@ -304,6 +313,7 @@ void RoamInit(bool solo) {
 }
 
 void RoamPlace(Pose* p, std::uint32_t nowMs) {
+    p->guest = static_cast<std::uint8_t>(Guest());
     static std::uint32_t since = 0;
     static bool event = false;
     p->entrance = kNoEntrance;
@@ -363,6 +373,15 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
     } else {
         if (joined) CameOrWent(name, false);
         joined = atEvent = offer = false;
+    }
+
+    static GuestAlong along;
+    if (mine.field) {
+        const bool calm = peer && peer->field && peer->world == mine.world && !mine.event && !peer->event;
+        if (const int who = along.Frame(mine.world, Guest(), peer ? peer->guest : 0, calm, nowMs)) {
+            Call<EnterFn>(kJoinParty)(who);
+            Log("roam: guest %d is along here, as with the other player", who);
+        }
     }
 
     Soften(mine);
