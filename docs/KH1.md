@@ -126,6 +126,17 @@ stay as they are. Chests, talks and Trinity Marks during a fight are built in (`
 - **Shared PAUSE** (`kh1_pause.cpp`, rule `PauseShare`): PAUSE is a loop in exe+0x17F590, which the game only enters in a fight
   or an event. To follow the other player we call it ourselves with Start "pressed", so it works outside a fight as well.
   Same room only; either player ends it; the full menu stays each player's own.
+- **Nobody fights a boss alone** (`BossWait`, `BossFrame` in `kh1_watch.cpp`, asked for 2027-01-01): the scene before a boss waits for both, and with
+  a boss alive here and the other player not in this room for 1.5 s (their game closed, the title, elsewhere) ours stands still under "Waiting
+  on ... to come here too", with Continue Alone for this fight. Theirs hears it as kAtEvent in battle stance without a scene (`WaitsAtBoss`)
+  and says "waits for you at a boss, press F6 to join". Before, the host went on as soon as the closed game was back at the title.
+- **Back into Clayton's second half** (`Halves`, `CatchUp` in `kh1_fight.hpp`): the room's script (tz12 set 1) knows the steps 73 and 80 only; at 83
+  it fades in and never listens for his end (100, 1), as the game itself never loads the room then. So a latecomer's room loads at step 80, hears the
+  word of the first half (101, 1) from us until the scene between the halves starts, that scene is skipped and writes 83 itself. Meanwhile the
+  friend sends no story changes, and `field` is false: the other game's boss waits. Played with either player leaving, through to the scenes after the win.
+- **Continue and F6**: each game goes back to its own copy, made where its player last came in by a door, so whoever had come by F6 may be in another
+  world. If both went down in one room, the one who joined last (`WhoJoined`) goes to the other (`TogetherAgain`), about 5 s later. Down in different rooms:
+  both stay. Played at Jafar with the friend as the one who had joined; the host as that one only in the unit tests.
 - **Connection lost** (`kh1_watch.cpp`): 3 s of silence. PAUSE is held up, and a panel of ours (`kh1_screen.cpp`) has Continue
   Alone and Title Screen; no pick in the first 1.5 s. Gone by itself when they are back. The same panel says "Waiting for ... to
   load in" when the black screen has waited a second.
@@ -154,6 +165,8 @@ stay as they are. Chests, talks and Trinity Marks during a fight are built in (`
 on the way is owed: paid in the field, unless the player has it or it is on its way by itself. Things handed over are taken as well.
 
 - Played: the host's story moved on by seven marks, the friend got 10 things and lost 2 stones at the next load; nothing twice later.
+- **The Keyblade** (`MissedKeyblade`): it is in every bag from the start, the script of the town's arrival (command 0x1E5) only puts it in the hand. Whoever
+  came later with a save from the islands kept the wooden sword; `GearFrame` has them wear it once Traverse Town has begun (2027-01-01).
 - Not covered: things on the floor from Trinity Marks, potions from talks, Pooh's pages, the raft's parts, the journal, the owl's
   presents, a few clams without a mark of their own.
 
@@ -366,9 +379,14 @@ six slides, 50 the gorillas, 60 Sabor again, 70 the black fruit, 80 Clayton, 83 
     record's handle stays when another file comes over its own, so `HasFile` asks the table. A freshly opened room can have people of its
     first scene where the boss goes (0x20003 and 0x20004, Donald and Goofy above Guard Armor's square): loading over them while they stood
     there crashed the game, so they go first (`StandIn`). In the arena `CatchUp` does all this.
+  - *A scene in a room we have just come to* (`SceneCast`, `FightCastHere`): its script moves whoever is there, also a beaten boss. F6 into the scene
+    after Guard Armor, for somebody who hadn't been in the fight, crashed (exe+0x2A0895, command 0x60: nobody there). The scene waits until
+    everybody in the other game's room, beaten ones too, has come out here, 5 s at most, and only within 8 s of coming in.
+    Whoever came after the boss was beaten is taken along after that scene (`left` in `RoamFrame`): their room never heard of it, and stayed black.
   - *The party:* that square's script empties the party list (+0x48E) as it opens, and the next scene lets Donald and Goofy join. Whoever
     came back had them beside him but not in the list, and their next level crashed the game (exe+0x272623, its message looks for
-    their place). `MateBack` lets them join again.
+    their place). `MateBack` lets them join again. That script hides the party's gauges too, and the other player's goes
+    by theirs: `GaugesBack` fades them in.
 - **Hits:** a hit on a copy is sent to the game that runs it, and so are the enemies' hits on the other player. The hook on
   exe+0x2BF330 must never return 0: attack scripts read the record without a check (that was a crash). `ForNothing` gives them one
   with no damage and flag 0x20.
@@ -443,9 +461,14 @@ six slides, 50 the gorillas, 60 Sabor again, 70 the black fruit, 80 Clayton, 83 
     slow motion never ends, also without the mod: that was the "dark screen".
   - *Seen from the fight to the end in two games (2026-12-30):* Guard Armor, Cave of Wonders Guardian, Cerberus, Oogie Boogie,
     Hook, Phantom, Leon, Behemoth, Chernabog, Riku, Maleficent and her dragon: beaten within 0.2 s of each other,
-    positions 2 to 40 units off at about 0.1 s delay. Ursula and Opposite Armor: only the sync, not the end. Not seen: Jafar and the
-    genie, Sephiroth, Ice Titan, Kurt Zisa, Clayton, Ansem. Forced jumps to Sephiroth and twice to Genie Jafar crash also with one
+    positions 2 to 40 units off at about 0.1 s delay. Ursula and Opposite Armor: only the sync, not the end. Not seen:
+    Sephiroth, Ice Titan, Kurt Zisa, Ansem. Forced jumps to Sephiroth and twice to Genie Jafar crash also with one
     game alone; reach them by playing.
+  - *Jafar* (8/16 version 3, story step +0x908 = 63) and *Genie Jafar* (8/17 version 0, step 80), both seen to the end in two games 2027-01-01, with each
+    player leaving and coming back. The Genie whom Jafar orders to attack is character 32, below every enemy: `IsFighter`.
+    Genie Jafar's room plays its opening scene again for whoever comes back, as the story moves on only after him: it is skipped (`OpeningMissed`),
+    the other game waits until they can move (`BackAtBoss`), and the world's guest joins before the room loads (without Aladdin: exe+0x29E865).
+  - *Jumps for tests* (`mem.py warp`) from inside 8/16, 8/17 or 12/6 to the same world crash at exe+0x18316C; the game's own doors don't. Go by another world.
   - *Test switch:* `KH1COOP_TEST_HITS` = a file with "<id in hex> <damage>"; while it is there the game that runs that enemy hits him. `KH1COOP_TEST_MOVE` = a file with "<id in hex> <which script> <1 = at us, 2 = at them>": he does that move once.
     Versions from 15 on have most bosses standing ready without the story.
   - Flashes and shock waves of a boss's attacks: some scripts of his are started in the other game too (`kh1_cast.cpp`), but his main script

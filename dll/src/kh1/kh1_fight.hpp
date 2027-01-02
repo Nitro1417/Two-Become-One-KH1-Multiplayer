@@ -36,6 +36,61 @@ constexpr bool LoadLate(bool loaded, int slot, bool slotUsed, bool busy, std::ui
     return !loaded && slot >= 0 && !slotUsed && !busy && sinceRoomMs >= kLateFilesMs;
 }
 
+// A scene of their room that we join right after coming in: its script moves whoever is there, also a beaten boss, and crashed without
+// him (Guard Armor's end, F6 from elsewhere, 2027-01-01). So first everybody who is there comes out here too.
+class SceneCast {
+public:
+    static constexpr std::uint32_t kNewMs = 8000, kLongestMs = 5000;  // how long after the room opened that counts; no scene waits longer
+    void NewRoom(std::uint32_t nowMs) { room_ = nowMs, asked_ = 0, waits_ = false; }
+    // A scene could start now. heard: who is in their room has come over; missing: one of them isn't here. true = not yet.
+    bool Waits(bool heard, bool missing, std::uint32_t nowMs) {
+        if (!waits_ && nowMs - room_ > kNewMs) return false;
+        if (!asked_) asked_ = nowMs ? nowMs : 1;
+        return waits_ = (!heard || missing) && nowMs - asked_ < kLongestMs;
+    }
+    bool Waiting() const { return waits_; }
+
+private:
+    std::uint32_t room_ = 0, asked_ = 0;
+    bool waits_ = false;
+};
+
+// A fight in two halves, whose room waits for a word of its enemies after each. The game never loads such a room in the second half (Continue
+// goes back to the first): its script knows no such step, and hears nothing. So for whoever comes back then it loads at the step of the first
+// half and gets the word that ended it. The scene between the halves is skipped, and writes the right step itself.
+struct Halves {
+    int world, room, set, stepAt, from, step;  // stepAt: from kStoryA; from: in the first half, step: as soon as the second has begun
+    int a, b;                            // the word between the halves
+};
+constexpr Halves kHalves[] = {{5, 11, 1, 0x905, 80, 83, 101, 1}};  // Clayton, and then on the Stealth Sneak
+inline const Halves* SecondHalf(int world, int room, int set, const std::uint8_t* story) {
+    for (const Halves& h : kHalves)
+        if (h.world == world && h.room == room && h.set == set && story[h.stepAt] == h.step) return &h;
+    return nullptr;
+}
+class CatchUp {
+public:
+    static constexpr std::uint32_t kEveryMs = 500, kLongestMs = 4000;  // the room's script may not listen yet; then it stays as it is
+    void Loads(bool missed) { on_ = missed, scene_ = false, since_ = told_ = 0; }
+    // free: our player could move; scene: one runs. true = tell the room now.
+    bool Frame(bool free, bool scene, std::uint32_t nowMs) {
+        if (!on_) return false;
+        if (scene) return scene_ = told_ != 0, false;  // a room that fades in counts as a scene as well
+        if (scene_) return on_ = !free, false;
+        if (!free) return false;
+        if (!since_) since_ = nowMs ? nowMs : 1;
+        if (nowMs - since_ >= kLongestMs) return on_ = false;
+        if (told_ && nowMs - told_ < kEveryMs) return false;
+        told_ = nowMs ? nowMs : 1;
+        return true;
+    }
+    bool On() const { return on_; }
+
+private:
+    bool on_ = false, scene_ = false;
+    std::uint32_t since_ = 0, told_ = 0;
+};
+
 constexpr int kFoesInPacket = 32, kHitsInPacket = 6;
 
 #pragma pack(push, 1)
@@ -116,6 +171,11 @@ inline bool IsBoss(int who) {
     if (who == 325 || who == 329) return true;
     return who >= 400 && who < 600 && who != 510 && who != 528 && who != 533 && who != 534 && who != 537;
 }
+
+// Who fights us, by the same numbers. Below 300 it is people and things, but one: the Genie, whom Jafar orders to attack (32 exists
+// nowhere else; the one Sora summons has another number, and no enemy's id).
+constexpr int kJafarsGenie = 32;
+inline bool IsFighter(int who) { return who >= 300 && who < 600 || who == kJafarsGenie; }
 
 // What an enemy tells the room ("I am beaten"): the room's script waits for it and goes on with the story. The game that runs
 // the enemies passes it on; the copy here may say the same, before or after. The room is to hear it once.

@@ -76,6 +76,18 @@ std::uint64_t __fastcall HookLoadEnd() {
 // Null = we can go somewhere else now.
 constexpr float kSlow = 0.5f;
 
+bool InParty(int who) {
+    const auto characters = Read<std::uintptr_t>(Exe() + kCharacters);
+    bool in = !characters;
+    for (int i = 1; characters && i < kPartySize; ++i) in |= Read<std::uint8_t>(characters + kParty + i) == who;
+    return in;
+}
+void BackInParty(int who) {
+    Call<EnterFn>(kJoinParty)(who);
+    GaugesBack();
+    Log("roam: %s stands here and is in the party again", who == 1 ? "Donald" : "Goofy");
+}
+constexpr std::uint32_t kLeftMs = 2000;  // a room change of its own begins sooner
 const char* CantGo(const Pose& mine) {
     if (Read<float>(Exe() + kSpeed) < kSlow) return "a boss is falling";
     if (Now(kLoading) || Now(kCountdown) || Now(kScriptState) & kScriptsStop) return "a room change is on its way";
@@ -107,6 +119,11 @@ const char* GoTo(const Place& to) {
             if (who <= kGoofy || who == 0xFF) continue;
             Call<EnterFn>(kLeaveParty)(who);
             Log("roam: guest %u stays in world %u", who, Now(kWorld));
+        }
+        // Theirs comes along at once: a room can open with a scene that counts on them (Genie Jafar's crashed without Aladdin: exe+0x29E865).
+        if (const Pose* peer = LinkNewest(); peer && peer->world == to.world && GuestAlong::Is(peer->guest)) {
+            Call<EnterFn>(kJoinParty)(peer->guest);
+            Log("roam: guest %u of world %u comes along", peer->guest, to.world);
         }
     }
     Write<std::uint32_t>(Exe() + kNextMode, kModeLand);
@@ -329,7 +346,18 @@ void RoamPlace(Pose* p, std::uint32_t nowMs) {
     const bool now = Now(kInCutscene) & kEventBit && p->hp && !StoryTalks();
     if (now && !event) since = nowMs;
     event = now;
-    if (event && nowMs - since >= kEventMs) p->flags |= kAtEvent;
+    if ((event && nowMs - since >= kEventMs) || WaitsForBoss()) p->flags |= kAtEvent;
+}
+
+namespace {
+WhoJoined g_whoJoined;
+TogetherAgain g_again;
+}
+void RoamContinued() {
+    g_queued = 0;  // from before: who is down, who can heal
+    const Pose* peer = LinkNewest();
+    const bool same = peer && OverTheirs() && peer->world == Now(kWorld) && peer->room == Now(kRoom) && Now(kWorld) != kDive;
+    g_again.Begins(same, g_whoJoined.IGo(LinkHost()), LinkHost(), GetTickCount());
 }
 
 void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
@@ -352,7 +380,7 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
         const bool atScene = peer->holds & 32, here = peer->world == mine.world && peer->room == mine.room;
         // The story can have moved on around our player: the same square, and only theirs has Leon on it. F6 loads it anew.
         const bool beside = here && peer->set == mine.set;
-        const bool event = !atScene && peer->flags & kAtEvent;
+        const bool boss = !here && WaitsAtBoss(peer->flags, peer->event), event = !atScene && !boss && peer->flags & kAtEvent;
         if (event && !atEvent) offer = true, offerAt = nowMs;
         atEvent = event;
         // Held back until we can see it, and only while it is still of use.
@@ -368,8 +396,19 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
             if (atPlatform || chosen) Notice(name, "is waiting for you", peer->world == kDive ? "choose and go on" : nullptr, nowMs + kWaitedMs);
             else Notice(name, "waits to start an event", beside && !StoryJoinAsked() ? nullptr : "press F6 to join", nowMs + kWaitedMs);
         }
+        static WaitedFor atBoss;
+        if (atBoss.Frame(boss, mine.field && !Now(kMenuOpen), nowMs)) Notice(name, "waits for you at a boss", "press F6 to join", nowMs + kWaitedMs);
         // Won, and their room has gone on to the scene after it: ours never would.
-        if (here && !beside && atScene && FightCameLate() && !CantGo(mine) && !GoTo({peer->world, peer->room, peer->entrance, true}))
+        // Nor does our room's script, if he was beaten before we came: after the scene it left our player standing there without controls.
+        static std::uint32_t leftAt = 0;
+        const bool left = here && !beside && atScene && FightCameLate() && !mine.field && !mine.event && mine.hp && mine.flags & kInRoom && !Now(kCountdown) &&
+                          !(Now(kScriptState) & kScriptsStop) && Read<float>(Exe() + kSpeed) >= kSlow;
+        if (!left) leftAt = nowMs;
+        const bool along = here && !beside && atScene && FightCameLate() && (!CantGo(mine) || nowMs - leftAt > kLeftMs);
+        // Only the party comes along into a room, and the scene there counts on them (its camera crashed: exe+0x1BECD9).
+        for (int who = 1; along && who <= 2; ++who)
+            if (FightMateStands(who) && !InParty(who)) BackInParty(who);
+        if (along && !GoTo({peer->world, peer->room, peer->entrance, true}))
             return Log("roam: the fight is over, along to the scene after it");
         static WentDown down;
         if (down.Frame(peer, mine)) Notice(name, "is down", FightBoss() ? "heal them to get them up" : nullptr, nowMs + kDownMs);
@@ -380,12 +419,7 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
 
     static MateBack back[2];
     for (int who = 1; who <= 2; ++who) {  // Donald, Goofy
-        const auto characters = Read<std::uintptr_t>(Exe() + kCharacters);
-        bool in = !characters;
-        for (int i = 1; characters && i < kPartySize; ++i) in |= Read<std::uint8_t>(characters + kParty + i) == who;
-        if (!back[who - 1].Frame(FightMateStands(who), in, mine.field && !mine.event && !(Now(kInCutscene) & kEventBit) && FightFollows(), nowMs)) continue;
-        Call<EnterFn>(kJoinParty)(who);
-        Log("roam: %s stands here and is in the party again", who == 1 ? "Donald" : "Goofy");
+        if (back[who - 1].Frame(FightMateStands(who), InParty(who), mine.field && !mine.event && !(Now(kInCutscene) & kEventBit) && FightFollows(), nowMs)) BackInParty(who);
     }
     static GuestAlong along;
     if (mine.field) {
@@ -395,6 +429,11 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
             Log("roam: guest %d is along here, as with the other player", who);
         }
     }
+
+    g_whoJoined.Frame(mine.flags & kInRoom ? mine.world : -1, peer && peer->flags & kInRoom ? peer->world : -1);
+    const bool calm = peer && peer->field && peer->hp && peer->flags & kInRoom && !peer->event && !mine.event && !(Now(kInCutscene) & kEventBit) && !CantGo(mine);
+    if (g_again.Frame(calm, peer && peer->world == mine.world && peer->room == mine.room, nowMs) && !GoTo({peer->world, peer->room, peer->entrance, true}))
+        return Log("roam: after Continue along to the other player, world %u room %u", peer->world, peer->room);
 
     Soften(mine);
     Step(peer, mine);

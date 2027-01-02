@@ -156,9 +156,13 @@ int EnemyHp();                              // 1 to 3 times: the host's choice
 void SetEnemyHp(int times);
 int FightGroup();     // of the room's groups of enemies the one the other player fights, 0 = none; -1 = others are still here
 bool FightFollows();  // the other player's game runs the enemies here
+bool FightCastHere(); // everybody in their room is in ours too, or we have waited long enough: a scene with them can begin
 bool FightMateStands(int who);  // Donald (1) or Goofy (2) in our room
 bool FightCameLate(); // our player came into this fight after a scene that changed it: our room doesn't know how it ends
 bool FightBoss();                           // a boss fight in our room: knocked out, one has to be healed
+bool FightCatchesUp();                      // we came into the second half of a fight, and our room is still on its way there
+void RoamContinued();                       // Continue after a Game Over: both are to go on in the same place
+bool FightTheirBoss();  // the other player's game tells of a boss in its room
 void FightHeal(int hp);                    // the other player gets HP from us
 void FightMp(int mp);                      // or MP
 bool FightHeard(const void* data, int len);  // a packet that is no Pose; false = not ours
@@ -213,6 +217,7 @@ bool ItemForAll();              // one for everybody is being used, them include
 
 void GaugeInit();               // the other player's HP beside the party's (kh1_gauge.cpp)
 void GaugeFrame(const Pose& mine);
+void GaugesBack();               // the party's light up again
 bool GaugeAlarm();              // it warns: their HP are low
 void FaceInit();                // the face in it (kh1_face.cpp)
 void OwnFace(Character who);    // each frame: our own player's
@@ -261,6 +266,7 @@ bool PauseHeldUp();             // it is, because of that
 std::uint32_t TakeButtons();    // what was pressed since the last call
 
 void WatchFrame(std::uint32_t nowMs);  // the waiting message and the connection-lost screen (kh1_watch.cpp)
+bool WaitsForBoss();  // our game stands still in a boss fight until the other player is in the room
 std::uint32_t LoadHeldMs();            // how long the black screen has waited for the other player, 0 = it doesn't
 void GoToTitle();                      // now, or nothing if it can't be done yet: ask again
 

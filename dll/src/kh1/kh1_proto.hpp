@@ -265,6 +265,75 @@ private:
     State state_ = kNever;
 };
 
+// Nobody fights a boss alone (asked for 2027-01-01). The scene before him waits for both; but whoever's game was closed in the middle of
+// it was only waited for up to the title. So with a boss here and them elsewhere the game stands still until they come, or alone is chosen.
+class BossWait {
+public:
+    static constexpr std::uint32_t kAfterMs = 1500;  // they can be a moment behind in the same room change
+    // boss: one is alive in our room; free: our player could fight now; here: they are in the same room. Nothing counts without a connection.
+    bool Frame(bool boss, bool free, bool connected, bool here, std::uint32_t nowMs) {
+        if (!boss || (connected && here)) return alone_ = waits_ = away_ = false;
+        if (!connected || alone_) return waits_ && connected;
+        if (waits_) return true;
+        if (!free) return away_ = false;
+        if (!away_) away_ = true, since_ = nowMs;
+        return waits_ = nowMs - since_ >= kAfterMs;
+    }
+    bool Waits() const { return waits_; }
+    void GoOnAlone() { alone_ = true, waits_ = away_ = false; }
+
+private:
+    bool alone_ = false, waits_ = false, away_ = false;
+    std::uint32_t since_ = 0;
+};
+// What the other player's game says meanwhile: at an event (kAtEvent) in battle stance, and no scene runs.
+constexpr bool WaitsAtBoss(std::uint8_t flags, std::uint8_t event) { return !event && (flags & (kAtEvent | kBattle)) == (kAtEvent | kBattle); }
+
+// Somebody comes into a room whose boss the other player fights already, and the room opens with the scene before the fight (Genie Jafar:
+// the story moves on only after him). Alone it makes no sense, and the other one's game waits: it is skipped.
+constexpr bool OpeningMissed(bool opens, bool sameRoom, bool theyAreFree, bool theyFightBoss) { return opens && sameRoom && theyAreFree && theyFightBoss; }
+// Is the other player back in a boss fight? Once it waits for them, standing in the room isn't enough: they have to be able to move.
+constexpr bool BackAtBoss(bool sameRoom, bool canMove, bool waited) { return sameRoom && (canMove || !waited); }
+
+// Who came into the other one's world last? After a Game Over each game goes on from a copy of its own, made where its player last came in by
+// a door: for whoever had come by F6 that can be another world. They are brought along then, and the other one stays.
+class WhoJoined {
+public:
+    void Frame(int mine, int theirs) {  // worlds, -1 = in none (a load, the title)
+        const int was = mine_, theirsWas = theirs_;
+        if (mine >= 0) mine_ = mine;
+        if (theirs >= 0) theirs_ = theirs;
+        if (mine_ != was) iJoined_ = mine_ == theirsWas;
+        if (theirs_ != theirsWas) theyJoined_ = theirs_ == was;
+    }
+    // Our player is the one to go; if nobody knows, the friend is.
+    bool IGo(bool host) const { return iJoined_ != theyJoined_ ? iJoined_ : !host; }
+
+private:
+    int mine_ = -1, theirs_ = -1;
+    bool iJoined_ = false, theyJoined_ = false;
+};
+class TogetherAgain {
+public:
+    static constexpr std::uint32_t kSoonMs = 500, kLaterMs = 6000, kLongestMs = 60000;  // later: the friend, should the host not have come
+    void Begins(bool sameRoom, bool iGo, bool host, std::uint32_t nowMs) { on_ = sameRoom, goes_ = iGo, host_ = host, at_ = nowMs, free_ = false; }
+    // calm: both stand in a room and can move; same: in the same one. true = go to them now.
+    bool Frame(bool calm, bool same, std::uint32_t nowMs) {
+        if (!on_) return false;
+        if (nowMs - at_ > kLongestMs || (calm && same)) return on_ = false;
+        if (!calm) return free_ = false;
+        if (!free_) free_ = true, since_ = nowMs;
+        if (!goes_ && host_) return false;
+        if (nowMs - since_ < (goes_ ? kSoonMs : kLaterMs)) return false;
+        on_ = false;
+        return true;
+    }
+
+private:
+    bool on_ = false, goes_ = false, host_ = false, free_ = false;
+    std::uint32_t at_ = 0, since_ = 0;
+};
+
 // The other player went down in our room: said once each time.
 class WentDown {
 public:

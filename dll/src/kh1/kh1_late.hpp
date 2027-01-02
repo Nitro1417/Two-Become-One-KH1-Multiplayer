@@ -187,6 +187,11 @@ inline std::vector<LateOwed> OwedFor(const std::uint8_t* before, const std::uint
     return owed;
 }
 
+// The Keyblade: in every bag from the start, and put in the hand by the night on the islands and by the arrival in Traverse Town. Whoever
+// joined later with a save from before that, or a new game, fought on with the wooden sword (2027-01-01). Its mark: Traverse Town has begun.
+constexpr int kKingdomKey = 81, kDreamFirst = 82, kWoodenSword = 85;
+constexpr bool MissedKeyblade(int worn, int townStep) { return worn >= kDreamFirst && worn <= kWoodenSword && townStep > 0; }
+
 // Donald or Goofy stands beside our player and isn't in the party: a room's script took them out as it opened, and the scene that lets
 // them join was over before we came back (Guard Armor's square). The next level one of them gained crashed the game, as its message
 // looks for their place in the party (2027-01-01).

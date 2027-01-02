@@ -346,7 +346,6 @@ constexpr int kHiddenParts[] = {0x9C, 0x38C, 0x390, 0x394, 0x3A4, 0x3A8, 0x3AC};
 // with, and the handle of what his three parts share, which has what is left of them.
 constexpr int kBrain = 0x144, kBrainNumbers = 0x30, kLimbsFull = 0x2C, kLimbsShared = 0x10, kLimbsLeft = 0x14;
 constexpr std::uint32_t kBeatenBit = 0x80000;         // of kStatus: its script has called it beaten. A boss may have 1 HP left then
-constexpr int kFirstFoe = 300, kLastFoe = 599;       // a record's kRecChar
 constexpr std::uintptr_t kAreaSpawn = 0x2AACD0;      // puts out the enemies of the areas Sora is in, up to +0x400
 constexpr Function kTellRoom {0x1A4B00, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, "an enemy tells the room"};
 constexpr Function kFoeStep {0x2B7260, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}, "an enemy, a frame"};

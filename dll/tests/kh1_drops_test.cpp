@@ -284,6 +284,12 @@ static void Guests() {
     Check(after(odd, 5, 0, 3, false, 19000, 9000) == 0, "not in a scene");
 }
 
+static void Blade() {
+    Check(MissedKeyblade(85, 1) && MissedKeyblade(82, 40), "joined in Traverse Town with the wooden sword or the dream's: the Keyblade");
+    Check(!MissedKeyblade(85, 0) && !MissedKeyblade(83, 0), "not on the islands, nor in the dream");
+    Check(!MissedKeyblade(81, 40) && !MissedKeyblade(86, 40) && !MissedKeyblade(0, 40), "another Keyblade stays");
+}
+
 static void Mates() {
     const auto after = [](MateBack& m, bool stands, bool in, bool calm, std::uint32_t from, std::uint32_t ms) {
         int n = 0;
@@ -299,6 +305,7 @@ static void Mates() {
 
 int main() {
     Guests();
+    Blade();
     Mates();
     Again(7), Again(8);
     LateJoin(9);

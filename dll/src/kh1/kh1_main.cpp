@@ -248,7 +248,8 @@ Pose LocalPose(std::uint32_t nowMs) {
         return p;
     if (Read<std::uint32_t>(sora + game::kStatus) & game::kBattleBit) p.flags |= kBattle;
     if (Read<std::uint32_t>(sora) & 0x4000 || !Read<std::uint32_t>(sora + game::kHeld)) p.flags |= kPlainHands;
-    p.field = (!(Read<std::uint32_t>(g_exe + game::kInCutscene) & ~game::kMatchBits) || ChestOpens() || PlaysInScene()) && !Read<std::uint32_t>(g_exe + game::kInGummi);
+    p.field = (!(Read<std::uint32_t>(g_exe + game::kInCutscene) & ~game::kMatchBits) || ChestOpens() || PlaysInScene()) && !Read<std::uint32_t>(g_exe + game::kInGummi) &&
+              !FightCatchesUp();  // as in the scene that is about to start: the other game waits on
     p.x = Read<float>(sora + game::kPos);
     p.y = Read<float>(sora + game::kPos + 4);
     p.z = Read<float>(sora + game::kPos + 8);

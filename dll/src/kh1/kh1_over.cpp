@@ -76,6 +76,7 @@ std::uint32_t __fastcall HookMenu() {
     if ((g_vote.Frame(true, There(), g_theirs) && g_vote.Shown(g_theirs, GetTickCount())) || !There()) {
         Log("over: on again%s", Together() ? ", together" : "");
         g_go = true;
+        RoamContinued();
         Write<std::uint32_t>(Exe() + kOverAnswer, kContinue), Write<std::uint32_t>(Exe() + kOverClosing, 1);
     } else if (Now(kPressed) & cancel && g_vote.MayGoBack()) {
         TakeBack();

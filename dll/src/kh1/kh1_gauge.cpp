@@ -73,6 +73,13 @@ void GaugeInit() {
 
 bool GaugeAlarm() { return g_up && Read<std::int32_t>(Gauge(kOurs) + kGaugeAlarm) != 0; }
 
+// A room's script had hidden the party's, and the scene that shows them again was over before we came.
+void GaugesBack() {
+    for (int i = kLike; i <= 2; ++i)
+        if (Read<std::uint32_t>(Exe() + kGaugeOn + 4 * i) && Read<float>(Gauge(i) + kGaugeLight) <= 0 && !Read<float>(Gauge(i) + kGaugeFade))
+            Write<float>(Gauge(i) + kGaugeFade, 0.05f);
+}
+
 void GaugeFrame(const Pose& mine) {
     if (!g_on) return;
     const std::uintptr_t them = PartnerImage(mine);

@@ -124,7 +124,51 @@ static void Stands() {
     Check(!StandsHere(&them, us), "we are in a scene");
 }
 
+static void Continues() {
+    WhoJoined me, they;  // the friend comes by F6 into the host's world
+    me.Frame(3, 8), they.Frame(8, 3), me.Frame(-1, 8), they.Frame(8, -1), me.Frame(8, 8), they.Frame(8, 8);
+    Check(me.IGo(false) && !they.IGo(true), "who came by F6 is brought along");
+    WhoJoined host, guest;  // the host was the one who came
+    host.Frame(3, 8), guest.Frame(8, 3), host.Frame(8, 8), guest.Frame(8, 8);
+    Check(host.IGo(true) && !guest.IGo(false), "also if that was the host");
+    WhoJoined a, b;
+    a.Frame(3, 3), b.Frame(3, 3), a.Frame(8, 8), b.Frame(8, 8);
+    Check(!a.IGo(true) && b.IGo(false), "both came at once: the friend goes");
+    a.Frame(3, 8), b.Frame(8, 3), b.Frame(3, 3), a.Frame(3, 3);
+    Check(!a.IGo(true) && b.IGo(false), "and the next world counts anew");
+    TogetherAgain t;
+    t.Begins(true, true, false, 1000);
+    Check(!t.Frame(false, false, 2000) && !t.Frame(true, false, 3000) && t.Frame(true, false, 3500) && !t.Frame(true, false, 9000), "once, and soon");
+    t.Begins(true, true, false, 1000);
+    Check(!t.Frame(true, true, 3000) && !t.Frame(true, false, 9000), "both are in one place: nobody goes, later either");
+    t.Begins(false, true, false, 1000);
+    Check(!t.Frame(true, false, 9000), "down in different rooms: they stay apart");
+    t.Begins(true, false, true, 1000);
+    Check(!t.Frame(true, false, 2000) && !t.Frame(true, false, 30000), "the host waits for the friend");
+    t.Begins(true, false, false, 1000);
+    Check(!t.Frame(true, false, 2000) && !t.Frame(true, false, 7000) && t.Frame(true, false, 8000), "the friend goes in the end, if the host hasn't come");
+}
+
+static void Bosses() {
+    BossWait w;
+    Check(!w.Frame(true, true, true, true, 0) && !w.Frame(true, true, true, false, 100) && !w.Frame(true, true, true, false, 1500) && w.Frame(true, true, true, false, 1700), "a boss, and they are gone: our game stands still");
+    Check(w.Frame(true, false, true, false, 90000) && w.Waits(), "for as long as it takes");
+    Check(!w.Frame(true, true, false, false, 90100) && w.Waits() && w.Frame(true, true, true, false, 95000), "the connection's own screen first, then on with this one");
+    Check(!w.Frame(true, true, true, true, 95100) && !w.Waits(), "they are back in the room: on");
+    Check(!w.Frame(true, false, true, false, 96000) && !w.Frame(true, false, true, false, 99000), "a scene, a load or both lying down: no waiting");
+    Check(!w.Frame(true, true, true, false, 100000) && w.Frame(true, true, true, false, 101500), "gone again");
+    w.GoOnAlone();
+    Check(!w.Frame(true, true, true, false, 120000) && !w.Waits(), "alone, for this fight");
+    Check(!w.Frame(false, true, true, false, 120100) && !w.Frame(true, true, true, false, 130000) && w.Frame(true, true, true, false, 131500), "the next one waits again");
+    Check(OpeningMissed(true, true, true, true) && !OpeningMissed(false, true, true, true), "the scene that opens the room, and not the one after the fight");
+    Check(!OpeningMissed(true, false, true, true) && !OpeningMissed(true, true, false, true) && !OpeningMissed(true, true, true, false), "another room, both in the scene, no boss: it plays");
+    Check(BackAtBoss(true, false, false) && !BackAtBoss(true, false, true) && BackAtBoss(true, true, true) && !BackAtBoss(false, true, true), "once waited for, they have to be able to move");
+    Check(WaitsAtBoss(kAtEvent | kBattle | kInRoom, 0) && !WaitsAtBoss(kAtEvent | kBattle, 3) && !WaitsAtBoss(kBattle, 0) && !WaitsAtBoss(kAtEvent, 0), "how their game knows");
+}
+
 int main() {
+    Continues();
+    Bosses();
     Stands();
     Check(StillLocked(0x38, false, 0) == 8 && StillLocked(0x38, true, 8) == 8, "past the Dive talking and items are open, magic isn't yet");
     Check(StillLocked(0x38, true, 0) == 0 && StillLocked(0, true, 0x38) == 0 && StillLocked(0x108, true, 0) == 0x100, "what one can use the other can");

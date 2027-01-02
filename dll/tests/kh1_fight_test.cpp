@@ -112,6 +112,8 @@ void Foes() {
 
 void Bosses() {
     Check(IsBoss(401) && IsBoss(538) && IsBoss(329) && IsBoss(506), "Guard Armor, Sephiroth, the Keyhole's Behemoth, Sabor: bosses");
+    Check(IsFighter(300) && IsFighter(599) && IsFighter(501) && IsFighter(kJafarsGenie) && !IsBoss(kJafarsGenie), "enemies, and Jafar's Genie, who is no boss");
+    Check(!IsFighter(-1) && !IsFighter(0) && !IsFighter(1) && !IsFighter(31) && !IsFighter(200) && !IsFighter(299) && !IsFighter(600), "players, people, things: no enemies");
     Check(!IsBoss(301) && !IsBoss(349) && !IsBoss(510) && !IsBoss(528) && !IsBoss(600) && !IsBoss(-1), "a Shadow, a shark, Pinocchio, a cup: not");
     Foe f {};
     f.state = kFoeDead | kFoeSlow;
@@ -199,7 +201,39 @@ void Leon() {
     Check(!t.Frame(8, true, 0) && t.Frame(8, true, 1) == 1 && t.Frame(9, true, 1) == 1, "toward Leon: the next room counts from nothing");
 }
 
+static void Halved() {
+    std::uint8_t story[0x1000] = {};
+    Check(!SecondHalf(5, 11, 1, story), "Clayton's first half: nothing missed");
+    story[0x905] = 83;
+    Check(SecondHalf(5, 11, 1, story) && SecondHalf(5, 11, 1, story)->a == 101 && !SecondHalf(5, 11, 0, story) && !SecondHalf(5, 1, 1, story), "his second half, and only there");
+    story[0x905] = 86;
+    Check(!SecondHalf(5, 11, 1, story), "after the win: no more");
+    CatchUp c;
+    Check(!c.Frame(true, false, 100) && !c.On(), "nothing missed, nothing told");
+    c.Loads(true);
+    Check(!c.Frame(false, true, 900) && c.On(), "the room fades in: not the scene yet");
+    Check(c.On() && !c.Frame(false, false, 1000) && c.Frame(true, false, 1100) && !c.Frame(true, false, 1200) && c.Frame(true, false, 1600), "told when our player can move, again after half a second");
+    Check(!c.Frame(false, true, 1700) && !c.Frame(true, true, 9000) && c.On(), "the scene runs, for as long as it takes");
+    Check(!c.Frame(false, false, 9100) && c.On() && !c.Frame(true, false, 9200) && !c.On(), "over: our player can move");
+    c.Loads(true);
+    Check(c.Frame(true, false, 1000) && !c.Frame(true, false, 5000) && !c.On(), "a room that doesn't listen stays as it is");
+}
+
+static void Cast() {
+    SceneCast c;
+    c.NewRoom(1000);
+    Check(c.Waits(false, false, 1100) && c.Waits(true, true, 1200) && c.Waiting(), "just come in: nobody known yet, then the beaten boss is missing");
+    Check(!c.Waits(true, false, 1900) && !c.Waiting(), "he lies here too: the scene begins");
+    c.NewRoom(20000);
+    Check(c.Waits(true, true, 20100) && c.Waits(true, true, 25000) && !c.Waits(true, true, 25200), "his files never come: not for ever");
+    Check(!c.Waits(true, true, 25300), "and not a second time");
+    c.NewRoom(40000);
+    Check(!c.Waits(true, true, 60000), "in this room for long: as before, at once");
+}
+
 int main() {
+    Halved();
+    Cast();
     Check(!RikusSword(false, 1) && !RikusSword(false, 0) && RikusSword(true, 1) && RikusSword(true, 0) && !RikusSword(true, 2) && !RikusSword(true, 5) && !RikusSword(true, 6),
           "Riku's sword: only where Sora has the Kingdom Key in his hand");
     Check(std::fabs(ScaleOf(ScaleTold(0.06f)) - 0.06f) < 0.01f && ScaleOf(ScaleTold(1)) == 1 && std::fabs(ScaleOf(ScaleTold(0.89f)) - 0.89f) < 0.01f && !ScaleTold(6) && !ScaleTold(NAN) && !ScaleTold(-1),

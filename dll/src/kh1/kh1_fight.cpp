@@ -114,8 +114,7 @@ int WhoIs(std::uintptr_t a) {
 }
 bool IsFoe(std::uintptr_t a) {
     if (!Here(a) || Read<std::uint32_t>(a + kId) >> 16 != 3) return false;
-    const int who = WhoIs(a);
-    return who >= kFirstFoe && who <= kLastFoe;
+    return IsFighter(WhoIs(a));
 }
 
 // Sora's two friends: there is one pair for both players, the one of the game that runs the room.
@@ -693,11 +692,16 @@ void TakeOut(std::uintptr_t a, int mate) {
     Log("fight: %s is out of the fight in their game, so here too", mate == 1 ? "Donald" : mate == 2 ? "Goofy" : "a guest");
 }
 
+SceneCast g_cast;
+CatchUp g_catchUp;
+const Halves* g_half = nullptr;  // our room is at its first step, the story at its second
+
 // A scene of ours puts its people out and takes them away itself. While one is skipped the game runs over a hundred times as fast: the
 // Stealth Sneak, put out because the host fought him already, roared every 0.1 s, and the scene waits for quiet to load him (2027-01-01).
 void FollowRoom() {
     const bool scene = SceneMoves();
     if (scene) g_roomSince = g_now;
+    else if (g_catchUp.On()) return;  // the scene that is about to start puts them out
     bool there[kActorCount] = {};  // or not to be touched
     g_foes.Each(g_now, [&](const Foe& f) {
         const int mate = Mate(f), i = mate ? FindMate(mate) : Find(f.id);
@@ -705,7 +709,7 @@ void FollowRoom() {
         const auto done = g_done.find(f.id);
         const bool over = done != g_done.end() && done->second == f.gen;
         if (i < 0) {
-            if (!scene && !over && !(f.state & kFoeDead)) PutOut(f);
+            if (!scene && !over && (!(f.state & kFoeDead) || g_cast.Waiting())) PutOut(f);
             return;
         }
         Slot& s = SlotOf(i);
@@ -804,6 +808,16 @@ int FightGroup() {
         if (const std::uintptr_t a = Actor(i); IsFoe(a)) return -1;
     return group;
 }
+// Is there a boss among the enemies the other player's game tells us of?
+bool FightTheirBoss() {
+    bool is = false;
+    g_foes.Each(g_now, [&](const Foe& f) {
+        if (is || Mate(f) || f.state & kFoeDead) return;
+        const std::uintptr_t r = Call<FindFn>(kFindRecord)(f.id);
+        is = r && IsBoss(Read<std::uint16_t>(r + kRecChar));
+    });
+    return is;
+}
 bool FightBoss() { return g_boss && Read<std::uint32_t>(Exe() + kWorld) != kDive; }  // nobody has anything to heal with in the Dive
 
 void FightHeal(int hp) {
@@ -873,6 +887,27 @@ void FightPlace(Pose* mine) {
     mine->defence = static_cast<std::uint8_t>(std::clamp(Read<std::int32_t>(Exe() + kSoraNumbers + kNumDefence), 0, 255));
 }
 
+bool FightCastHere() {  // who is in their room is in ours too, before a scene with them
+    if (!g_on) return true;
+    // The scripts run before we have seen the new room.
+    static int soon = -1;
+    static std::uint32_t since = 0;
+    const int here = static_cast<int>(Read<std::uint32_t>(Exe() + kRoomSet) << 16 | Read<std::uint32_t>(Exe() + kWorld) << 8 | Read<std::uint32_t>(Exe() + kRoom));
+    if (here != g_place) {
+        if (here != soon) soon = here, since = GetTickCount();
+        return GetTickCount() - since >= SceneCast::kLongestMs;
+    }
+    soon = -1;
+    if (!g_run.Follows()) return true;
+    bool missing = false;
+    g_foes.Each(g_now, [&](const Foe& f) {
+        const auto done = g_done.find(f.id);
+        missing |= !Mate(f) && Find(f.id) < 0 && !(done != g_done.end() && done->second == f.gen);
+    });
+    const bool waited = g_cast.Waiting(), waits = g_cast.Waits(g_foes.Any(), missing, GetTickCount());
+    if (waits != waited) Log("fight: the scene %s", waits ? "waits until everybody in their room is here too" : missing ? "begins, somebody is still missing" : "begins");
+    return !waits;
+}
 bool FightMateStands(int who) { return FindMate(who) >= 0; }
 bool FightCameLate() { return g_loading != 0; }
 void FightCopied() { g_owed.Copied(); }
@@ -880,12 +915,33 @@ void FightContinued() {
     if (const int again = g_owed.Continued()) Log("fight: %d EXP of the other player's fights once more", again);
 }
 
+bool FightCatchesUp() { return g_catchUp.On(); }
 void FightForget() { g_owed.Clear(), g_told.clear(), g_foes.Clear(), g_lastWords.clear(); }
 
 void FightFrame(const Pose& mine, std::uint32_t nowMs) {
     if (!g_on) return;
     g_now = nowMs;
     const Pose* peer = LinkNewest();
+    const auto now = [](std::uintptr_t at) { return Read<std::uint32_t>(Exe() + at); };
+    const Halves* half = g_half && g_half->world == static_cast<int>(now(kWorld)) && g_half->room == static_cast<int>(now(kRoom)) ? g_half
+        : SecondHalf(now(kWorld), now(kRoom), now(kRoomSet), reinterpret_cast<const std::uint8_t*>(Exe() + kStoryA));
+    if (now(kLoading)) {
+        g_catchUp.Loads(half && peer && peer->world == now(kWorld) && peer->room == now(kRoom) && peer->set == now(kRoomSet) && peer->flags & kInRoom && peer->field);
+    } else if (g_catchUp.Frame(now(kAppMode) == kModeRoom && Sora() && !(now(kInCutscene) & kEventBit), SceneMoves(), nowMs) && half) {
+        Log("fight: in its second half: the room hears %d, %d, which we missed", half->a, half->b);
+        g_tell(half->a, half->b);
+    }
+    if (g_catchUp.On() && !g_half && now(kLoading)) {
+        g_half = half;
+        Write<std::uint8_t>(Exe() + kStoryA + half->stepAt, static_cast<std::uint8_t>(half->from));
+        Log("fight: they are in its second half: our room loads at step %d, not %d", half->from, half->step);
+    } else if (g_half && !g_catchUp.On()) {
+        const std::uintptr_t at = Exe() + kStoryA + g_half->stepAt;
+        const bool still = Read<std::uint8_t>(at) == g_half->from;
+        if (still) Write<std::uint8_t>(at, static_cast<std::uint8_t>(g_half->step));
+        Log("fight: in its second half too%s", still ? ", but the room didn't get there by itself" : "");
+        g_half = nullptr;
+    }
     // In the Game Over menu the room is still loaded, but nobody plays it.
     // With the room's version: the square before Leon and with him are two places. One took him away as an enemy the other
     // didn't have, and his scene waited for him for ever (2027-01-01).
@@ -893,6 +949,7 @@ void FightFrame(const Pose& mine, std::uint32_t nowMs) {
     // In the Dive to the Heart too: its lessons are shared (kh1_story.cpp). Each with their own, two Darksides fell one after the other (2027-01-01).
     const int place = placeOf(mine), theirs = peer && !OwnDive(peer->world, peer->room) ? placeOf(*peer) : -1;
     if (peer && !LinkHost()) g_times = std::clamp<int>(peer->enemyHp, 1, 3);
+    if (place != g_place) g_cast.NewRoom(GetTickCount());
     if (place != g_place) g_place = place, g_roomSince = nowMs, g_foes.Clear(), g_done.clear(), g_asked.clear(), g_lastWords.clear(), g_words.Clear(), g_parts.Clear(), g_loading = 0;
     const bool ran = g_run.Runs(), followed = g_run.Follows();
     g_run.Frame(LinkHost(), place, theirs, peer && peer->flags & kRuns);

@@ -545,6 +545,7 @@ std::uint64_t __fastcall HookRun() {
     if (!start) g_talksFor = 0;
     const bool talks = start && g_talksFor == start;
     if (talks && GetTickCount() - g_talksSince < kTalksMs) return g_run();
+    if (start && free && !InRound() && !FightCastHere()) return g_run();
     if (start && start <= SceneShare::kTalk && free && !talks) Settle("before their scene", true), StandWhereTheyDid();
     if (start == SceneShare::kTalk && free) {
         g_trigger(static_cast<std::int32_t>(peer->talk & ~kKindMask), peer->talk & kKindMask ? 4 : 0, nullptr);
@@ -601,7 +602,9 @@ std::uint64_t __fastcall HookRun() {
     if (played && id != was) g_gate.Anew();
     was = id;
     // In the same scene already is enough: some can be skipped only after a text, which each player reads at their own pace.
-    const bool waits = g_gate.Holds(id, id && (after || played || story || talked || Now(kScriptMore) & 1) && !Now(kLoading) && !InMatch() && !OwnDive(Now(kWorld), Now(kRoom)) && !OwnPick(Now(kWorld), Now(kRoom), id),
+    const bool missed = OpeningMissed(id && ((!g_walked && !g_byTalk) || FightCatchesUp()) && !Now(kLoading), peer && peer->world == Now(kWorld) && peer->room == Now(kRoom) && peer->set == Now(kRoomSet),
+                                      peer && peer->field && !peer->event && peer->hp, peer && (WaitsAtBoss(peer->flags, peer->event) || FightTheirBoss()));
+    const bool waits = g_gate.Holds(id, id && !missed && (after || played || story || talked || Now(kScriptMore) & 1) && !Now(kLoading) && !InMatch() && !OwnDive(Now(kWorld), Now(kRoom)) && !OwnPick(Now(kWorld), Now(kRoom), id),
                                     peer && peer->flags & (kInRoom | kLoadingNow) && (peer->world == kDive) == (Now(kWorld) == kDive), g_together, peer && (theirs == id || (peer->holds & 16 && !after && !played)), GetTickCount(), after || talked || (played && theirs) || (peer && !theirs && !peer->field && peer->hp));
     if (waits != held) Log("story: scene %d: %s%s", id, waits ? "waiting at its start for the other player" : "on from its start: ", waits ? "" : g_gate.Why());
     held = waits;
@@ -619,6 +622,13 @@ std::uint64_t __fastcall HookRun() {
         Write<std::uint8_t>(Exe() + kSkipWanted, 1);
         g_skipNow = 0;
         Log("story: scene %d: skipped, as the host did", id);
+    }
+    static bool past = false;
+    if (!missed) past = false;
+    else if (!past && can) {
+        Write<std::uint8_t>(Exe() + kSkipWanted, 1);
+        past = true;
+        Log("story: scene %d: skipped, they are in the boss fight after it already", id);
     }
     const std::uint64_t r = g_run();
     if (!LinkHost() && id && g_together && theirs == id && SceneId() == id && Now(kScriptMore) & 1) {  // the host decides
@@ -720,6 +730,7 @@ void HostFrame(std::uint32_t nowMs) {
 void FriendFrame(std::uint32_t nowMs) {
     if (!InPlay() || Now(kWorld) == kDive || InDive(Peer())) return g_share.Off(), void(g_ask = false);
     if (!g_haveTheirs || !Peer() || OverLoading()) return void(g_ask = false);
+    if (FightCatchesUp()) return;  // our step is an earlier one for a moment, and not for the host
     const std::uint8_t* story = CalmFrame(nowMs);
     static std::uint32_t life = 0;
     if (life != g_theirLife) g_share.Off(), life = g_theirLife;

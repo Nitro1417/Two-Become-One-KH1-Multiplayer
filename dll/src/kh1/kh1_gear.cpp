@@ -1,4 +1,6 @@
 // Donald's and Goofy's gear, one set for both players: what kh1_gear.hpp decides, read from and written to the game.
+#include "kh1_late.hpp"  // before windows.h, which has words of its own for some of its names
+
 #include <windows.h>
 
 #include <cstring>
@@ -108,6 +110,13 @@ void GearFrame(const Pose& mine, std::uint32_t nowMs) {
         Kits want;
         if (!g_wearing && g_share.Step(LinkHost(), now, g_menuDone, KindOf, &want)) PutOn(now, want);
         g_menuDone = false;
+        const auto sora = Read<std::uintptr_t>(Exe() + kSoraActor);
+        if (sora && !g_wearing && MissedKeyblade(Read<std::uint8_t>(Read<std::uintptr_t>(Exe() + kCharacters) + kWeaponWorn), Read<std::uint8_t>(Exe() + kTownStep))) {
+            g_wearing = true, g_weaponMs = nowMs;
+            Call<void(__fastcall*)(std::uint32_t, void(__fastcall*)())>(kWearWeapon)(kKingdomKey, &Wearing);
+            Call<void(__fastcall*)(std::uintptr_t)>(kRefreshNumbers)(sora);
+            Log("gear: the Keyblade, which the story gave before we joined it");
+        }
         WearNext(nowMs);
     }
     if (!g_share.Has() || nowMs - g_saidMs < kEveryMs) return;
