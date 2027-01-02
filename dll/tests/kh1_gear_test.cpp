@@ -95,7 +95,7 @@ int main() {
     Check(Same(Merged(none, mine, 1, KindOf), none) && Same(Merged(mine, none, 1, KindOf), mine), "somebody who hasn't joined yet is left alone");
 
     // The other player's sheet, for the menu.
-    SheetPacket sheet {kSheetMagic, kVersion, 0, {}};
+    SheetPacket sheet {kSheetMagic, kVersion, 0, 0, {}};
     sheet.sheet[4] = 12, sheet.sheet[0x1C] = 2, sheet.sheet[0x25] = 3;
     Check(GoodSheet(sheet), "a sheet as the game has it");
     for (const auto& [at, value] : {std::pair {4, 0}, {4, 101}, {0x1C, 9}, {0x25, 200}, {0x43, 0x7F}}) {
@@ -103,6 +103,11 @@ int main() {
         broken.sheet[at] = static_cast<std::uint8_t>(value);
         Check(!GoodSheet(broken), "a sheet the menu would trip over");
     }
+    sheet.who = 2;
+    Check(GoodSheet(sheet), "the host's Goofy");
+    sheet.who = kSheetWho;
+    Check(!GoodSheet(sheet), "a character there isn't");
+    sheet.who = 0;
     sheet.path = kSheetPaths;
     Check(!GoodSheet(sheet), "a path there isn't");
     const std::uint8_t party[] = {0, 1, 2, 9};

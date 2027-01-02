@@ -366,7 +366,7 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
         static WaitedFor waited;
         if (waited.Frame(atScene || atPlatform, mine.field && !Now(kMenuOpen), nowMs)) {
             if (atPlatform || chosen) Notice(name, "is waiting for you", peer->world == kDive ? "choose and go on" : nullptr, nowMs + kWaitedMs);
-            else Notice(name, "waits to start an event", beside ? nullptr : "press F6 to join", nowMs + kWaitedMs);
+            else Notice(name, "waits to start an event", beside && !StoryJoinAsked() ? nullptr : "press F6 to join", nowMs + kWaitedMs);
         }
         static WentDown down;
         if (down.Frame(peer, mine)) Notice(name, "is down", FightBoss() ? "heal them to get them up" : nullptr, nowMs + kDownMs);
@@ -390,6 +390,7 @@ void RoamFrame(const Pose* peer, const Pose& mine, std::uint32_t nowMs) {
     if (peer) to = {peer->world, peer->room, peer->entrance, (peer->flags & kInRoom) != 0};
     if (g_solo && mine.flags & kInRoom) to = g_before;
     if (F6Pressed() && (peer || g_solo)) {
+        if (peer && mine.field && !Now(kMenuOpen) && StoryJoin()) return Log("roam: F6: joins the scene in this room");
         const char* why = dive && !g_solo ? "the Dive to the Heart" : CantGo(mine);
         if (!why && to.known && to.world == mine.world && to.room == mine.room && (!peer || peer->set == mine.set)) why = "already there";
         else if (!why && !(why = GoTo(to))) return Log("roam: F6: going to world %u room %u", to.world, to.room);

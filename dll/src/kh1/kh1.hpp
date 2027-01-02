@@ -274,6 +274,8 @@ bool RoamCanGoBack();
 bool RoamGoBack();                           // to the room we were in before this one
 std::uint32_t ComingMs(const Pose* peer);    // at a load: they aren't here yet but will come; for how long to wait
 bool StillInScene(const Pose* peer);
+bool StoryJoinAsked();                       // the other player started a scene in our room and waits (JoinAsk)
+bool StoryJoin();                            // our player joins it; false: nobody asked
 bool StoryAsks();                            // our save is further than the host's: the player has to agree (StoryAgree)
 void StoryAgree();
 

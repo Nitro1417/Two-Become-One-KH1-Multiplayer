@@ -43,7 +43,7 @@ public:
     // The scene to start now for the other player's sake, 0 = none.
     int Frame(int mine, bool together, int theirs, std::uint8_t theirCount) {
         if (mine) last_ = mine;
-        else places = 0, waiting_ = false;
+        else places = 0, waiting_ = gaveUp_ = false;
         if (!together) return frames_ = 0;
         if (!theirs || theirs == mine || theirs == kOwn) return seen_ = theirCount, have_ = true, frames_ = 0;
         if (mine || (have_ && theirCount == seen_)) return frames_ = 0;
@@ -55,11 +55,11 @@ public:
         last_ = number, before_ = 0;
         frames_ = 0;
         places = 0;
-        waiting_ = false;
+        waiting_ = gaveUp_ = false;
     }
     // One scene ends in another: its places count anew, or two games that came to it by different ways never agree again.
     void Follows(int number) {
-        if (number != last_) before_ = last_, places = 0, waiting_ = false;
+        if (number != last_) before_ = last_, places = 0, waiting_ = gaveUp_ = false;
         last_ = number;
     }
     // Asked each frame at a waiting place: true = wait for them to come to it too. `behindIsBefore`: also while they are still in
@@ -67,14 +67,16 @@ public:
     bool Holds(int mine, bool together, int theirs, std::uint8_t theirPlaces, std::uint32_t nowMs, bool behindIsBefore = false) {
         if (!waiting_) waiting_ = true, since_ = nowMs, ++places;
         heldMs_ = nowMs - since_;
-        return waiting_ = together && (theirs == mine ? theirPlaces < places : behindIsBefore && theirs && theirs == before_) && heldMs_ < kLongestMs;
+        // Once is enough: the next place, where our player could walk already, held the scene for a minute more (Kairi's talk, 2027-01-01).
+        if (heldMs_ >= kLongestMs) gaveUp_ = true;
+        return waiting_ = !gaveUp_ && together && (theirs == mine ? theirPlaces < places : behindIsBefore && theirs && theirs == before_);
     }
     std::uint32_t HeldMs() const { return waiting_ ? heldMs_ : 0; }
     std::uint32_t LastHeldMs() const { return heldMs_; }
     int Last() const { return last_; }  // the last one we were in
 
 private:
-    bool have_ = false, waiting_ = false;
+    bool have_ = false, waiting_ = false, gaveUp_ = false;
     std::uint8_t seen_ = 0;
     int frames_ = 0, last_ = 0, before_ = 0;
     std::uint32_t since_ = 0, heldMs_ = 0;
@@ -89,6 +91,25 @@ constexpr bool Played(std::uint32_t world, std::uint32_t room, int event) {
         if (p.world == world && p.room == room && p.event == event) return true;
     return false;
 }
+
+// A scene the other player started in our room by talking to somebody or examining something: our player isn't pulled out of what they
+// do (playtest 2027-01-01). The other one waits at its start, and ours joins with F6, or by coming near.
+class JoinAsk {
+public:
+    static constexpr float kNear = 300, kLevel = 200;  // as close as two who go up to somebody together
+    // theirs: the scene to start for their sake (SceneShare::Frame), 0 = none. talk: what they started it at, 0 = it came by itself (a
+    // fight is over, a door): that one starts for both. away, height: between the two. Returns the scene to start now.
+    int Frame(int theirs, bool talk, float away, float height) {
+        if (!theirs) return asks_ = joins_ = false, 0;
+        asks_ = talk && !joins_ && !(away < kNear && height < kLevel);
+        return asks_ ? 0 : theirs;
+    }
+    bool Asks() const { return asks_; }
+    bool Join() { return asks_ && (joins_ = true); }  // F6; false: nobody asked
+
+private:
+    bool asks_ = false, joins_ = false;
+};
 
 // Whoever comes to a story scene first waits at its very start until the other player is there too, as at a story spot in the KH2 mod.
 // A scene is one the game offers to skip (`story`), which it says in its first steps. Our player may call it off.

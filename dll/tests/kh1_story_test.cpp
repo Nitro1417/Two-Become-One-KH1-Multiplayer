@@ -584,7 +584,37 @@ void BlackFruit() {
     Check(c.Frame(3, false, 9) == 3 && c.Frame(3, true, 9) == 3 && c.Frame(3, true, 12) == 6, "from before we met: not counted");
 }
 
+// They never come out of the scene: one minute in all, not one at each place.
+void GivesUpOnce() {
+    SceneShare s;
+    s.Started(4, false, 0);
+    Check(s.Holds(4, true, 4, 0, 1000) && s.Holds(4, true, 4, 0, 60999), "waits for a minute");
+    Check(!s.Holds(4, true, 4, 0, 61000), "and goes on");
+    Check(!s.Holds(4, true, 4, 0, 61016) && !s.Holds(4, true, 4, 0, 62000), "the next place doesn't wait again");
+    s.Frame(0, true, 4, 1);
+    s.Started(5, false, 1);
+    Check(s.Holds(5, true, 5, 0, 70000), "the next scene does");
+}
+
+// They talk to somebody who starts a scene, in our room.
+void JoinsWhenAsked() {
+    JoinAsk a;
+    Check(!a.Join(), "nobody asked");
+    Check(a.Frame(4, true, 2000, 0) == 0 && a.Asks(), "far away: our player is asked, not pulled in");
+    Check(a.Join() && a.Frame(4, true, 2000, 0) == 4 && !a.Asks(), "F6: it starts");
+    a.Frame(0, false, 0, 0);
+    Check(a.Frame(5, true, 2000, 0) == 0 && a.Asks(), "the next one asks anew");
+    Check(a.Frame(5, true, 100, 0) == 5, "walking up to them joins too");
+    a.Frame(0, false, 0, 0);
+    Check(a.Frame(5, true, 100, 900) == 0, "right above them isn't near");
+    a.Frame(0, false, 0, 0);
+    Check(!a.Asks() && !a.Join(), "they called it off");
+    Check(a.Frame(6, false, 9000, 0) == 6, "one that comes by itself starts for both");
+}
+
 int main() {
+    JoinsWhenAsked();
+    GivesUpOnce();
     BlackFruit();
     Gorillas();
     TalksWithoutNumbers();

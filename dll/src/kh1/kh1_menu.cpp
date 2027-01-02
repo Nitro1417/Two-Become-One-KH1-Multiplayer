@@ -47,6 +47,52 @@ void WorkOut() {
     g_worked = true;
 }
 
+// Donald and Goofy are the host's: for as long as a function of the menu runs, the friend's have the host's sheets and numbers. Shown only.
+struct Mate {
+    std::uint8_t sheet[kSheetSize], numbers[kNumbers];
+    bool have, worked;
+} g_mates[kSheetWho] = {};
+
+class LentMates {
+public:
+    LentMates() {
+        sheets_ = LinkHost() || !LinkNewest() ? 0 : Sheets();
+        for (int i = 1; sheets_ && i < kPartySize; ++i) {
+            const int who = Read<std::uint8_t>(sheets_ + kParty + i);
+            if (who < 1 || who >= kSheetWho || !g_mates[who].have || Kept_(who)) continue;
+            Mate& m = g_mates[who];
+            Was& w = was_[n_++];
+            w.who = who;
+            const std::uintptr_t sheet = sheets_ + who * kSheetSize, numbers = Exe() + kMenuNumbers + who * kNumbers;
+            std::memcpy(w.sheet, reinterpret_cast<const void*>(sheet), kSheetSize);
+            std::memcpy(w.numbers, reinterpret_cast<const void*>(numbers), kNumbers);
+            std::memcpy(reinterpret_cast<void*>(sheet), m.sheet, kSheetSize);
+            if (!m.worked) Call<void(__fastcall*)(int, void*)>(kWorkOut)(who, m.numbers), m.worked = true;
+            std::memcpy(reinterpret_cast<void*>(numbers), m.numbers, kNumbers);
+            Write(numbers + kNumSaved, sheet + 4);
+        }
+    }
+    ~LentMates() {
+        while (n_--) {
+            const Was& w = was_[n_];
+            std::memcpy(reinterpret_cast<void*>(sheets_ + w.who * kSheetSize), w.sheet, kSheetSize);
+            std::memcpy(reinterpret_cast<void*>(Exe() + kMenuNumbers + w.who * kNumbers), w.numbers, kNumbers);
+        }
+    }
+    LentMates(const LentMates&) = delete;
+    LentMates& operator=(const LentMates&) = delete;
+
+private:
+    struct Was { int who; std::uint8_t sheet[kSheetSize], numbers[kNumbers]; } was_[kPartySize];
+    bool Kept_(int who) const {
+        for (int i = 0; i < n_; ++i)
+            if (was_[i].who == who) return true;
+        return false;
+    }
+    std::uintptr_t sheets_ = 0;
+    int n_ = 0;
+};
+
 class Lent {
 public:
     explicit Lent(bool boxes) {
@@ -151,6 +197,7 @@ void __fastcall HookOpen() {
 // The row of boxes ends at the right edge of the picture: one more begins one further to the left.
 void __fastcall HookBoxes(std::uintptr_t window) {
     if (!g_shown) return g_boxes(window);
+    const LentMates mates;
     const Lent lent(true);
     const int more = lent.On() && lent.Count() < kPartySize ? kBoxWide : 0;
     const auto left = Read<std::int32_t>(window + kWindowLeft);
@@ -164,6 +211,7 @@ void __fastcall HookStatusOpen(std::uintptr_t window) {
     g_listed = g_shown;
     const std::uintptr_t row = Exe() + kStatusRow;
     if (g_listed) {
+        const LentMates mates;
         const Lent lent(false);
         if (Read<std::int32_t>(row) > lent.Count()) Write(row, 0);
         return g_statusOpen(window);
@@ -175,6 +223,7 @@ void __fastcall HookStatusOpen(std::uintptr_t window) {
 template <WindowFn* kReal>
 void __fastcall HookStatus(std::uintptr_t window) {
     if (!g_listed) return (*kReal)(window);
+    const LentMates mates;
     const Lent lent(false);
     (*kReal)(window);
 }
@@ -193,6 +242,12 @@ bool MenuHeard(const void* data, int len) {
     if (len != sizeof(p)) return true;
     std::memcpy(&p, data, sizeof(p));
     if (!GoodSheet(p)) return true;
+    if (p.who) {
+        Mate& m = g_mates[p.who];
+        if (!m.have || std::memcmp(m.sheet, p.sheet, kSheetSize)) std::memcpy(m.sheet, p.sheet, kSheetSize), m.worked = false;
+        m.have = true;
+        return true;
+    }
     if (!g_have || std::memcmp(&p, &g_theirs, sizeof(p))) g_worked = false;
     g_theirs = p, g_have = true;
     return true;
@@ -200,13 +255,22 @@ bool MenuHeard(const void* data, int len) {
 
 void MenuFrame(std::uint32_t nowMs) {
     static std::uint32_t saidMs = 0;
-    if (!LinkNewest() && !Read<std::uint32_t>(Exe() + kMenuOpen)) g_have = false;
+    if (!LinkNewest() && !Read<std::uint32_t>(Exe() + kMenuOpen)) {
+        g_have = false;
+        for (Mate& m : g_mates) m.have = false;
+    }
     const std::uintptr_t sheets = Sheets();
     if (!LinkNewest() || !sheets || nowMs - saidMs < kEveryMs) return;
     saidMs = nowMs;
-    SheetPacket p {kSheetMagic, kVersion, Read<std::uint8_t>(sheets + kPath), {}};
+    SheetPacket p {kSheetMagic, kVersion, Read<std::uint8_t>(sheets + kPath), 0, {}};
     std::memcpy(p.sheet, reinterpret_cast<const void*>(sheets), kSheetSize);
     if (GoodSheet(p)) LinkSend(&p, sizeof(p));
+    for (int i = 1; LinkHost() && i < kPartySize; ++i) {
+        p.who = Read<std::uint8_t>(sheets + kParty + i);
+        if (p.who < 1 || p.who >= kSheetWho) continue;
+        std::memcpy(p.sheet, reinterpret_cast<const void*>(sheets + p.who * kSheetSize), kSheetSize);
+        if (GoodSheet(p)) LinkSend(&p, sizeof(p));
+    }
 }
 
 void MenuInit() {

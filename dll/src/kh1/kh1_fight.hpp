@@ -73,13 +73,15 @@ struct HitPacket {
 constexpr int kFoeHead = sizeof(FoePacket) - sizeof(FoePacket::foes), kHitHead = sizeof(HitPacket) - sizeof(HitPacket::hits);
 static_assert(sizeof(FoePacket) <= 1200 && sizeof(HitPacket) <= 1200);
 
-// Of an actor's first field: the lowest two bits, 0x40 (can't be hit) and 0x200. The last two go for bosses' parts only.
+// Of an actor's first field: the lowest two bits, 0x40 (can't be hit) and 0x200. The last goes for bosses' parts only.
 inline std::uint8_t Shown(std::uint32_t flags) {
     return static_cast<std::uint8_t>((flags & 3) | (flags & 0x40 ? 4 : 0) | (flags & 0x200 ? 8 : 0));
 }
 inline std::uint32_t WithShown(std::uint32_t flags, std::uint8_t shown, bool boss) {
-    flags = (flags & ~3u) | (shown & 3u);
-    return boss ? (flags & ~0x240u) | (shown & 4 ? 0x40u : 0) | (shown & 8 ? 0x200u : 0) : flags;
+    // "Can't be hit" for all of them: a Shadow sets it as it comes and takes it off later, in the game that runs it only. Its copy kept
+    // it, and the other player hit nothing at all (the islands' last night, playtest 2027-01-01).
+    const std::uint32_t own = boss ? 0x243u : 0x43u;
+    return (flags & ~own) | (shown & 3u) | (shown & 4 ? 0x40u : 0) | (boss && shown & 8 ? 0x200u : 0);
 }
 
 // How big it is, in 1/64: its own script squeezes a Shadow into the floor and lets it out again, and a copy's doesn't run.

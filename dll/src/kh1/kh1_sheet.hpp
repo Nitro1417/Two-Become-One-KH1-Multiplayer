@@ -7,13 +7,14 @@
 
 namespace kh1coop {
 
-constexpr int kSheetSize = 0x74, kSheetPaths = 3;  // paths: which of the sword, the shield and the staff they chose
+constexpr int kSheetSize = 0x74, kSheetWho = 10, kSheetPaths = 3;  // paths: which of the sword, the shield and the staff they chose
 
 #pragma pack(push, 1)
 struct SheetPacket {
     std::uint32_t magic;
     std::uint16_t version;
     std::uint8_t path;
+    std::uint8_t who;  // 0 = the other player; else one of their party, by the game's number (host > friend)
     std::uint8_t sheet[kSheetSize];
 };
 #pragma pack(pop)
@@ -22,7 +23,7 @@ struct SheetPacket {
 inline bool GoodSheet(const SheetPacket& p) {
     std::uint32_t exp;
     std::memcpy(&exp, p.sheet + 0x40, sizeof(exp));
-    return p.magic == kSheetMagic && p.version == kVersion && p.path < kSheetPaths && p.sheet[4] >= 1 && p.sheet[4] <= 100 &&
+    return p.magic == kSheetMagic && p.version == kVersion && p.path < kSheetPaths && p.who < kSheetWho && p.sheet[4] >= 1 && p.sheet[4] <= 100 &&
            exp <= 999999 && p.sheet[0x1C] <= 8 && p.sheet[0x25] <= 8;
 }
 

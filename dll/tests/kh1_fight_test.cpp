@@ -120,7 +120,9 @@ void Bosses() {
     Check(Mate(f) == 2, "Goofy meanwhile is still Goofy");
     Check(WithShown(0x8243, Shown(0x8000), true) == 0x8000, "a boss's hand that comes loose can be hit in the other game too");
     Check(WithShown(0x8000, Shown(0x8241), true) == 0x8241, "and no more once it is back");
-    Check(WithShown(0x8240, Shown(0x8003), false) == 0x8243, "an ordinary enemy only shows and hides");
+    Check(WithShown(0x8071, Shown(0x8031), false) == 0x8031, "a Shadow that can be hit in the game that runs it can be hit in the other one");
+    Check(WithShown(0x8031, Shown(0x8071), false) == 0x8071, "and not while it can't there");
+    Check(WithShown(0x8240, Shown(0x8003), false) == 0x8203, "0x200 stays its own for an ordinary enemy");
     BossFight b;
     Check(!b.Frame(1, false, true, 0), "a fight without a boss");
     Check(b.Frame(1, true, true, 100), "a boss comes");

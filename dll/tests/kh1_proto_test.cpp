@@ -109,7 +109,23 @@ void TestMeter() {
     Check(fresh.Loss() == 0 && !fresh.Late(), "their game was started again: counted from the beginning");
 }
 
+// The other player's figure while they read or examine something by themselves.
+static void Stands() {
+    Pose us {}, them {};
+    us.world = them.world = 1, us.room = them.room = 2, us.field = them.field = 1;
+    Check(StandsHere(&them, us) && !StandsHere(nullptr, us), "they walk around here");
+    them.field = 0;
+    Check(!StandsHere(&them, us), "in a scene of the story: not shown");
+    them.reads = 1;
+    Check(StandsHere(&them, us), "they examine something: still there");
+    them.room = 3;
+    Check(!StandsHere(&them, us), "in another room");
+    them.room = 2, us.field = 0;
+    Check(!StandsHere(&them, us), "we are in a scene");
+}
+
 int main() {
+    Stands();
     Check(StillLocked(0x38, false, 0) == 8 && StillLocked(0x38, true, 8) == 8, "past the Dive talking and items are open, magic isn't yet");
     Check(StillLocked(0x38, true, 0) == 0 && StillLocked(0, true, 0x38) == 0 && StillLocked(0x108, true, 0) == 0x100, "what one can use the other can");
     Check(MotionShown(2, true) == 0 && MotionShown(3, true) == 0 && MotionShown(2, false) == 2 && MotionShown(0x75, true) == 0x75, "who opens the menu in the middle of a run stands there");

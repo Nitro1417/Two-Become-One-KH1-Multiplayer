@@ -518,7 +518,12 @@ void TwinFrame(const Pose* partner, const Pose& mine) {
     for (int i = 0; i < kActorCount; ++i) {
         const std::uintptr_t a = Exe() + kActors + i * kActorSize;
         if (a == sora || (Read<std::uint32_t>(a + kStatus) & 3) != 1 || !Read<std::uint32_t>(a + kSkeleton) || Read<float>(a + kAlpha) < 0.05f) continue;
-        if (InStory(who, a)) return g_twinPlace.Reset();
+        // The story's own one, unless he is somewhere else on the beach (Kairi's talks, 5700 from Riku), or only parked at 0, 0.
+        if (InStory(who, a)) {
+            const float x = Read<float>(a + kPos), z = Read<float>(a + kPos + 8);
+            if ((x || z) && std::hypot(x - Read<float>(sora + kPos), z - Read<float>(sora + kPos + 8)) < 1500) return g_twinPlace.Reset();
+            continue;
+        }
         others[n][0] = Read<float>(a + kPos), others[n++][1] = Read<float>(a + kPos + 8);
     }
     g_twinPlace.Frame(Read<float>(sora + kPos), Read<float>(sora + kPos + 8), Read<float>(sora + kYaw), others, n);
@@ -744,8 +749,7 @@ void PartnerFrame(const Pose* partner, const Pose& mine, std::uint32_t nowMs) {
     }
     OwnFrame(static_cast<Character>(mine.character), nowMs);
     TwinFrame(partner, mine);
-    const bool here = partner && partner->field && mine.field && partner->world == mine.world && partner->room == mine.room;
-    if (!here) {
+    if (!StandsHere(partner, mine)) {
         if (partner && SceneTogether()) BladeFrame(partner->blade, room, nowMs);  // whoever stands beside Sora has it in the scene too
         if (g_actor) Remove(!partner ? "not connected" : !mine.field ? "a scene here" : "they are somewhere else");
         // For a scene they are wanted at once: it may be over before a room has settled. The main menu shows them wherever they are.

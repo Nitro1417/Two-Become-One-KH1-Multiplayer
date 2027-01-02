@@ -66,6 +66,13 @@ std::uint32_t g_talk = 0, g_talkAt = 0;      // what our player talked to last
 bool g_controls = false;                     // that talk has taken the controls
 bool g_walked = false, g_opens = false;      // our player has been free in this room; the scene began before that, with the room
 bool g_small = false;                        // it is small talk that only our player is in
+// Their scene out of a talk: our player talks to the same one here, and the talk starts it. One number can be several scenes, by whom
+// they talked to (Riku and Kairi on the beach are both scene 2).
+int g_talksFor = 0;
+std::uint32_t g_talksSince = 0;
+constexpr std::uint32_t kTalksMs = 1500;     // it starts nothing here: then by its number
+bool g_byTalk = false;                       // our player started the scene that runs by talking to somebody or examining something
+JoinAsk g_join;                              // they started a scene in our room and wait for our player to join
 bool g_hidden = false;                       // we took "can be skipped" from the friend's PAUSE
 std::uint8_t g_skips = 0, g_skipsSeen = 0;
 bool g_tookCamera = false, g_hidHud = false; // by the scripts, as our scene started
@@ -215,6 +222,7 @@ void FollowOwn() {
         const bool moves = g_talk && NoNumbers(Now(kWorld)) && g_moves.Moved(reinterpret_cast<const std::uint8_t*>(Exe() + kStoryA));
         if (!moves && (!(Now(kScriptMore) & 1) || OnesOwnTalk(g_talk))) return;
         g_own = g_talk ? SceneShare::kTalk : SceneShare::kOwn;
+        g_byTalk = g_talk != 0;
         if (g_talk) g_scene.Started(g_own, false, 0);
         Log("story: %s of world %u room %u %s: a scene", g_talk ? "a talk" : "the opening", Now(kWorld), Now(kRoom), moves ? "moves the story" : "can be skipped");
     } else if (g_controls || now - g_talkAt > 2000) {
@@ -483,7 +491,24 @@ void TrialFrame(const Pose* peer) {
     }
 }
 
+// At the very end of a scene the game has given the controls back already: who waits there for the other player stands still, as
+// anywhere else a wait is on the screen (playtest 2027-01-01). Only what we took is given back.
+void StandStill(bool on) {
+    static std::uintptr_t who = 0;
+    static std::uint32_t took = 0;
+    const auto sora = Read<std::uintptr_t>(Exe() + kSoraActor);
+    if (on && sora && !Down()) {
+        const std::uint32_t v = Read<std::uint32_t>(sora + kNotMine);
+        if (who != sora) who = sora, took = 0;
+        if (~v & 3) took |= ~v & 3, Write<std::uint32_t>(sora + kNotMine, v | 3);
+    } else if (!on && who) {
+        if (who == sora && took) Write<std::uint32_t>(sora + kNotMine, Read<std::uint32_t>(sora + kNotMine) & ~(Down() ? took & ~1u : took));
+        who = 0, took = 0;
+    }
+}
+
 std::uint64_t __fastcall HookRun() {
+    if (!g_waits) StandStill(false);
     if (!g_on || Now(kScriptState) & kScriptsStop) return g_run();
     if (Now(kLoading)) g_hidden = false;
     if (g_hidden) Write<std::uint32_t>(Exe() + kScriptMore, Now(kScriptMore) | 1);
@@ -498,7 +523,18 @@ std::uint64_t __fastcall HookRun() {
     if (id) g_scenePlace = Now(kWorld) << 8 | Now(kRoom);
     else g_withThem = 0, g_waits = false;
     // Theirs after the choice is no reason to end ours.
-    const int start = g_scene.Frame(id, g_together, AfterPick(Now(kWorld), Now(kRoom), theirs) ? 0 : theirs, peer ? peer->eventCount : 0);
+    int start = g_scene.Frame(id, g_together, AfterPick(Now(kWorld), Now(kRoom), theirs) ? 0 : theirs, peer ? peer->eventCount : 0);
+    const auto asks = [&](int scene) {  // (a race or a trial begins for both out of the talk before it)
+        return scene && Now(kWorld) != kDive && !Played(Now(kWorld), Now(kRoom), scene) && !InMatch() && !WalkScene(Now(kWorld), Now(kRoom), Now(kRoomSet), scene);
+    };
+    {
+        const auto sora = Read<std::uintptr_t>(Exe() + kSoraActor);
+        const bool known = sora && g_theyStood.world == Now(kWorld) && g_theyStood.room == Now(kRoom);
+        const float away = known ? std::hypot(Read<float>(sora + kPos) - g_theyStood.x, Read<float>(sora + kPos + 8) - g_theyStood.z) : 0;
+        const bool asked = g_join.Asks();
+        start = g_join.Frame(start, peer && peer->reads & 2 && asks(start), away, known ? std::fabs(Read<float>(sora + kPos + 4) - g_theyStood.y) : 0);
+        if (g_join.Asks() && !asked) Log("story: they start scene %d in our room and wait for our player to join", theirs);
+    }
     const bool free = !id && !g_small && !Now(kEventLoading) && !(Now(kInCutscene) & (kEventBit | 4)) && !(Now(kScriptMore) & 0x3000) &&
                       !Now(kLoading) && !Now(kMenuOpen);
     DeedFrame(peer, free && !start);
@@ -506,15 +542,22 @@ std::uint64_t __fastcall HookRun() {
     CrankFrame(peer);
     FruitFrame(peer);
     TrialFrame(peer);
-    if (start && start <= SceneShare::kTalk && free) Settle("before their scene", true), StandWhereTheyDid();
+    if (!start) g_talksFor = 0;
+    const bool talks = start && g_talksFor == start;
+    if (talks && GetTickCount() - g_talksSince < kTalksMs) return g_run();
+    if (start && start <= SceneShare::kTalk && free && !talks) Settle("before their scene", true), StandWhereTheyDid();
     if (start == SceneShare::kTalk && free) {
         g_trigger(static_cast<std::int32_t>(peer->talk & ~kKindMask), peer->talk & kKindMask ? 4 : 0, nullptr);
         g_scene.Started(start, true, peer->eventCount);
-        g_own = start, g_talk = peer->talk, g_talkAt = GetTickCount(), g_controls = false;
+        g_own = start, g_talk = peer->talk, g_talkAt = GetTickCount(), g_controls = false, g_byTalk = false;
         Log("story: talking to %X, as the other player does", g_talk);
+    } else if (start && start < SceneShare::kTalk && free && !talks && peer->reads & 2 && peer->talk) {
+        Log("story: talking to %X for scene %d, as the other player does", peer->talk & ~kKindMask, start);
+        g_talksFor = start, g_talksSince = GetTickCount();
+        g_trigger(static_cast<std::int32_t>(peer->talk & ~kKindMask), peer->talk & kKindMask ? 4 : 0, nullptr);
     } else if (start && start < SceneShare::kTalk && free) {
         g_forThem = true;
-        if (peer->talk) Write<std::uint32_t>(Exe() + kEventStarter, peer->talk);
+        if (peer->talk) Write<std::uint32_t>(Exe() + kEventStarter, peer->talk & ~kKindMask);
         Call<StartFn>(kStartEvent)(Read<void*>(Exe() + kRoomScript), start);
         if (peer->talk) Write<std::uint32_t>(Exe() + kScriptMore, Now(kScriptMore) | kStartedAt);
         g_forThem = false, g_theirsRan = Event() != 0;
@@ -544,19 +587,22 @@ std::uint64_t __fastcall HookRun() {
     else if (free && Read<std::uintptr_t>(Exe() + kSoraActor)) g_walked = true;
     // Many never say that they can be skipped (Cid's first words): one that opens a room, or that moves the story.
     const bool story = g_own == SceneShare::kTalk && NoNumbers(Now(kWorld)) || Event() && Now(kInCutscene) & kEventBit && Now(kWorld) != kDive && (g_opens || MovesStory(Now(kWorld), Now(kRoom), Now(kRoomSet), Event()));
+    const bool talked = g_together && asks(id) && g_byTalk;  // JoinAsk, in the other game
     static bool held = false;
     const bool after = AfterPick(Now(kWorld), Now(kRoom), id), played = PlayedHere();
     static int was = 0;
     if (played && id != was) g_gate.Anew();
     was = id;
     // In the same scene already is enough: some can be skipped only after a text, which each player reads at their own pace.
-    const bool waits = g_gate.Holds(id, id && (after || played || story || Now(kScriptMore) & 1) && !Now(kLoading) && !InMatch() && !OwnDive(Now(kWorld), Now(kRoom)) && !OwnPick(Now(kWorld), Now(kRoom), id),
-                                    peer && peer->flags & (kInRoom | kLoadingNow) && (peer->world == kDive) == (Now(kWorld) == kDive), g_together, peer && (theirs == id || (peer->holds & 16 && !after && !played)), GetTickCount(), after || (played && theirs) || (peer && !theirs && !peer->field && peer->hp));
+    const bool waits = g_gate.Holds(id, id && (after || played || story || talked || Now(kScriptMore) & 1) && !Now(kLoading) && !InMatch() && !OwnDive(Now(kWorld), Now(kRoom)) && !OwnPick(Now(kWorld), Now(kRoom), id),
+                                    peer && peer->flags & (kInRoom | kLoadingNow) && (peer->world == kDive) == (Now(kWorld) == kDive), g_together, peer && (theirs == id || (peer->holds & 16 && !after && !played)), GetTickCount(), after || talked || (played && theirs) || (peer && !theirs && !peer->field && peer->hp));
     if (waits != held) Log("story: scene %d: %s%s", id, waits ? "waiting at its start for the other player" : "on from its start: ", waits ? "" : g_gate.Why());
     held = waits;
     if (waits || WaitsForTheirs(peer)) return 0;
     const bool ends = Event() && Now(kEventThread + kThreadFlags) & kThreadOver;
-    if (ends && Holds()) return 0;
+    const bool still = ends && Holds();
+    StandStill(still);
+    if (still) return 0;
 
     if (id && g_together && theirs == id) g_withThem = id;
     const bool can = id && Now(kScriptMore) & 1;
@@ -577,21 +623,22 @@ std::uint64_t __fastcall HookRun() {
 
 void __fastcall HookStart(void* script, std::int32_t number) {
     const int before = Event();
+    const bool forThem = g_forThem || (number && !before && number == g_talksFor);
     if (number && !before) g_tookCamera = Now(kScriptMore) & kCameraTaken, g_hidHud = (Now(kStateFlags) & kHudHidden) == kHudHidden;
     if (g_on && Trial(Now(kWorld), Now(kRoom), Now(kRoomSet), number)) g_pick = g_wish = 0, g_pickForThem = g_theirPick = false, g_diceCold = true;
     g_start(script, number);
     g_hidden = false;
     if (!g_on || !number || before == number || WalkScene(Now(kWorld), Now(kRoom), Now(kRoomSet), number)) return;
     const Pose* peer = Peer();
-    if (!before) g_opens = !g_walked && !g_forThem;
-    if (!before) g_small = !g_forThem && g_controls && OnesOwnTalk(g_talk) && SmallTalk(Now(kWorld), Now(kRoom), Now(kRoomSet), number);
+    if (!before) g_opens = !g_walked && !forThem, g_byTalk = !forThem && g_talk && (g_controls || GetTickCount() - g_talkAt < 2000);
+    if (!before) g_small = !forThem && g_controls && OnesOwnTalk(g_talk) && SmallTalk(Now(kWorld), Now(kRoom), Now(kRoomSet), number);
     else g_small = false;
     if (g_small) return Log("story: small talk %d of world %u room %u set %u", number, Now(kWorld), Now(kRoom), Now(kRoomSet));
-    if (!before) g_scene.Started(number, g_forThem, peer ? peer->eventCount : 0);
+    if (!before) g_scene.Started(number, forThem, peer ? peer->eventCount : 0);
     else g_scene.Follows(number);
     g_scenePlace = Now(kWorld) << 8 | Now(kRoom);
     Log("story: scene %d of world %u room %u set %u starts%s", number, Now(kWorld), Now(kRoom), Now(kRoomSet),
-        g_forThem ? " with the other player's" : "");
+        forThem ? " with the other player's" : "");
 }
 
 void __fastcall HookTrigger(std::int32_t id, std::int32_t kind, void* info) {
@@ -748,6 +795,9 @@ void StoryPlace(Pose* mine) {
     mine->set = static_cast<std::uint8_t>(Now(kRoomSet));
     mine->event = mine->flags & kInRoom && !g_small && !OwnDive(mine->world, mine->room) && !OwnPick(mine->world, mine->room, SceneId()) ? static_cast<std::uint8_t>(SceneId()) : 0;
     mine->eventCount = g_scene.count;
+    // Talking, examining, picking something up: the game takes the controls as for a scene, but it is nobody else's.
+    const bool reads = StoryTalks() || (g_on && g_walked && !Now(kLoading) && !Event() && !g_own && Now(kInCutscene) & kEventBit);
+    mine->reads = static_cast<std::uint8_t>((reads ? 1 : 0) | (SceneId() && g_byTalk ? 2 : 0));
     if (const auto all = Read<std::uintptr_t>(Exe() + kCharacters)) mine->locked = static_cast<std::uint8_t>(Read<std::uint32_t>(all + kLocked));
     mine->skips = g_skips;
     mine->deed = g_lastDeed;
@@ -759,7 +809,7 @@ void StoryPlace(Pose* mine) {
     if (Event()) mine->holds |= (g_tookCamera ? 64 : 0) | (g_hidHud ? 128 : 0);
     if (g_gate.Came()) mine->holds |= 16;
     if (g_gate.Waits() && !g_gate.Leaves()) mine->holds |= 32;
-    mine->talk = g_own == SceneShare::kTalk ? g_talk : Event() && Now(kScriptMore) & kStartedAt ? Now(kEventStarter) : 0;
+    mine->talk = g_own == SceneShare::kTalk || (Event() && g_byTalk) ? g_talk : Event() && Now(kScriptMore) & kStartedAt ? Now(kEventStarter) : 0;
 }
 
 // Another story from one frame to the next: it isn't something our player did, for the host to take over.
@@ -865,6 +915,8 @@ std::uint32_t ComingMs(const Pose* peer) {
     return g_on && g_lastWorld == static_cast<int>(kDive) && Now(kWorld) != kDive && InDive(peer) ? LoadWait::kDiveMs : 0;
 }
 
+bool StoryJoinAsked() { return g_join.Asks(); }
+bool StoryJoin() { return g_join.Join(); }
 bool StoryAsks() { return g_ask; }
 void StoryAgree() { g_ownOk = g_theirLife, g_ask = false; }
 

@@ -196,6 +196,7 @@ void DropHits(std::uintptr_t a) {
 
 // Theirs has no HP left: ours takes one last hit of the same kind and does the rest itself.
 void LetEnd(std::uintptr_t a, Slot& s) {
+    Write<std::uint32_t>(a, Read<std::uint32_t>(a) & ~0x40u);  // or it can't take its last hit
     if (!s.ending && g_log) Log("fight: %X/%u ends here too", s.id, s.gen);
     s.ending = true, s.copy = false;
     g_done[s.id] = s.gen;

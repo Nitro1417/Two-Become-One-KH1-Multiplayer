@@ -223,6 +223,11 @@ both know; Load is the host's, and once the host has loaded a save the friend's 
 - **Nobody sees a scene alone** (`SceneGate`, built 2026-12-31 after the first playtest, seen between two real games the same day): once a scene says it can be skipped, its
   scripts stand still behind a black screen until the other player has come to its start too (they are told, F6 brings them). Circle goes back to the last
   room, with the story put back to just before the scene. The other player reads "<name> waits to start an event" for as long as it lasts (`WaitedFor`). Not in the Dive, not for a match; on alone if the other one is gone, or is there for 10 s without it.
+- **A scene started by talking or examining** (`JoinAsk`, `Pose::reads` bit 1) doesn't pull the other player in from the same room: the
+  starter waits, the other one reads "press F6 to join" and joins with F6 or within 300 units. They then talk to the same one themselves (`g_talksFor`):
+  one number can be several scenes, by whom it was started at (Riku and Kairi on the beach are both scene 2). After 1.5 s without, by its number.
+- **The wait at a scene's end** holds the player (`StandStill`, sora+0x444), and gives up once in all, after a minute (`SceneShare::gaveUp_`).
+- **Reading alone** (`Pose::reads` bit 0, `StandsHere`): the other player stays to be seen. All of this played between two games 2027-01-01.
 - **Skipping:** the host only. PAUSE's choice sets exe+0x232DF89, taken by the scripts' step (exe+0x1A2320); the friend's
   game sets it when the host's did. Together, the friend's PAUSE has no Skip Scene; alone it does.
 - **The Dive to the Heart** is played together since 2027-01-01, scenes, lessons, Shadows and Darkside (two of him fell one after
@@ -359,6 +364,10 @@ six slides, 50 the gorillas, 60 Sabor again, 70 the black fruit, 80 Clayton, 83 
   lands, so the game itself gives EXP and drops. One that is gone in the frame it is beaten is reported dead for 0.5 s more.
 - **EXP** goes to both, in different rooms too (`kExpGift`), the bonus for a parry or a skilled hit as well (`HookAddExp`). Not with EXP Zero on. The game gives none to somebody with 0 HP: what is
   earned while one is knocked out or loading is kept until they are back.
+- **Can't be hit** (bit 0x40 of an actor's first field) goes to the copies of all enemies (`WithShown`), 0x200 to bosses' parts only. A Shadow
+  sets it as it comes and takes it off later; without that the one who follows hit nothing on the islands' last night.
+- **Where enemies come from:** areas of the room (the game's: exe+0x2AACD0 puts them out, exe+0x2D60CA0 the areas Sora is in, a timer each at
+  exe+0x2D60CB0 + 0x18 * area - 0xC). Somebody must stand in one; an entrance can lie just outside. An empty room is no fault by itself.
 - **One Donald and Goofy**, those of the game that runs the room. What they heal the other player is sent. Their HP and MP go both ways:
   what the other game's pair gains or spends is passed on (`PassOn`, `TakeForMate`).
 - **Hit again while falling:** between the last hit and lying there (`kKnockedOut`) exe+0x29BBD0 still takes hits, and one at 0 HP is a
@@ -627,13 +636,17 @@ Each has a setting in `kh1coop.ini`; 0 turns it off.
 
 - **Beside Sora in story scenes** (`kh1_twin.hpp` where, `TwinFrame` in `kh1_partner.cpp`; `CUTSCENE_TWIN`): in a scene both see, Sora
   is drawn a second time with Riku's or Kairi's body, a step beside him. The place is chosen when a shot puts Sora somewhere and kept
-  until the next. Not in a scene that has a Riku or Kairi of its own. Seen in both games 2026-12-31 (the beach behind the last door).
+  until the next. Not in a scene that has a Riku or Kairi of its own within 1500 of Sora; one further away or parked at 0, 0 doesn't count
+  (Kairi's talks on the islands' beach, seen in both games 2027-01-01). Seen in both games 2026-12-31 (the beach behind the last door).
 - **IN MENU** (`kh1_tag.cpp`): a sign in the manner of the game's LOCK ON! (`TagSign`) over a player whose main menu is open, placed with the picture's camera (exe+0x299BB70, 0x299BBB0; kDraw's own matrix is
   the shadow's half of the time). Drawn with the routine that darkens the picture (exe+0x17BFE0),
   strip by strip. Seen in the game 2026-12-31. Heights count downwards, in the world and in the picture; the letters have a grid of their own (`LettersX`,
   `LettersY`), and the fill routine (exe+0x17A640) counts in 1/16 of real pixels.
 - **In the main menu and on the Status screen** (`kh1_menu.cpp`; `MENU_FRIEND`): while one of the menu's functions runs, the party's list is one
   longer, by a character with the other player's sheet. Box, figure and Status page seen in the game 2026-12-31. Nothing of it stays when the function is done.
+  Donald and Goofy are the host's (`LentMates`): the host also sends their sheets (`SheetPacket::who`), and the friend's menu has those and the
+  numbers worked out from them while one of its functions runs. The friend's own sheets, which their save keeps, stay as they are. Seen
+  2027-01-01 with levels 40, 35, 37 against 1, 1, 1: boxes and Status pages the same in both games.
 - **Standing in the menu** (`MotionShown`): who opens the menu while running is shown standing, as in KH2.
 - **Shouts** (`kh1_voice.cpp`, `kh1_voice.hpp`; `BATTLE_VOICE`): the game asks exe+0x290080 for a line by number, only for our own Sora. The number goes with
   the pose and is said for the other player here. Riku has 20 lines in `xa_ex_1560.mdls` (0-10 attacks, 11-14 hurt, 15-19 talk). Kairi has none anywhere.
